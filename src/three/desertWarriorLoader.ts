@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CharacterInfo, WarriorAnimManifestEntry } from '../types';
 import { captureRigSnapshot, type RigSnapshot } from './boneRetargeter';
+import { collectArmBonesForIK, type ArmBonesForIK } from './weaponGripAndIK';
 
 export interface DesertWarriorCharacterResult {
   wrapper: THREE.Group;
@@ -12,6 +13,7 @@ export interface DesertWarriorCharacterResult {
   rightHandBone: THREE.Object3D | null;
   leftHandBone: THREE.Object3D | null;
   spine2Bone: THREE.Object3D | null;
+  armBonesIK: ArmBonesForIK | null;
 }
 
 interface RawAnimJson {
@@ -164,6 +166,7 @@ export async function loadDesertWarriorCharacter(
     rig.canonicalToBone.get('UpperChest')?.bone ??
     rig.canonicalToBone.get('Chest')?.bone ??
     null;
+  const armBonesIK = collectArmBonesForIK(model);
 
   const info: CharacterInfo = {
     name: 'محارب الصحراء (Black Sentinel)',
@@ -195,6 +198,7 @@ export async function loadDesertWarriorCharacter(
     rightHandBone,
     leftHandBone,
     spine2Bone,
+    armBonesIK,
   };
 }
 

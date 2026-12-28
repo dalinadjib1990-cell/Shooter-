@@ -26,6 +26,12 @@ import {
   loadDesertWarriorManifest,
 } from './desertWarriorLoader';
 import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarriorWeapons';
+import {
+  applyWeaponFingerGrip,
+  buildArmedRunClip,
+  solveLeftHandIK,
+  type ArmBonesForIK,
+} from './weaponGripAndIK';
 import { ShooterAudio } from './audio';
 import {
   resetRigToRestPose,
@@ -130,6 +136,13 @@ export class ShooterSceneManager {
   private weaponSwapTimer = 0;
   private pendingSwapWeaponId: WeaponId | null = null;
   private weaponRig: AttachedWeaponRig | null = null;
+  private armBonesIK: ArmBonesForIK | null = null;
+  private smoothLeftIkWeight = 0;
+  private smoothRightGripWeight = 0;
+  private readonly _supportAnchorPos = new THREE.Vector3();
+  private readonly _weaponFwdWorld = new THREE.Vector3();
+  private readonly _charFwdWorld = new THREE.Vector3();
+  private readonly _muzzleScratch = new THREE.Vector3();
   private reloadDurationTotal = 1.25;
   private magAmmoMap: Record<WeaponId, number> = this.createInitialMagAmmo();
   private reserveAmmoMap: Record<WeaponId, number> = this.createInitialReserveAmmo();
@@ -648,6 +661,9 @@ export class ShooterSceneManager {
       this.weaponRig.dispose();
       this.weaponRig = null;
     }
+    this.armBonesIK = null;
+    this.smoothLeftIkWeight = 0;
+    this.smoothRightGripWeight = 0;
     if (this.skeletonHelper) {
       this.scene.remove(this.skeletonHelper);
       this.skeletonHelper.dispose();
@@ -709,7 +725,8 @@ export class ShooterSceneManager {
       this.autoRigged = false;
       this.facingOffsetDeg = 0;
 
-      // Attach full 7-weapon tactical arsenal (RightHand grip + LeftHand two-hand alignment + Spine2 back holster!)
+      // Attach full 7-weapon tactical arsenal (RightHand grip + LeftHandIK SupportHandAnchor + Spine2 back holster!)
+      this.armBonesIK = loaded.armBonesIK;
       if (loaded.rightHandBone) {
         this.weaponRig = attachDesertWarriorWeapons(
           loaded.rightHandBone,
@@ -790,6 +807,32 @@ export class ShooterSceneManager {
           }
         }),
       );
+
+      // Build seamless `armed_run` clip (proc_sprint legs + REAL Mixamo walk_rifle upper body!)
+      const sprintRec = this.clipRecords.find((r) => r.item.id === 'proc_sprint');
+      const walkRifleRec = this.clipRecords.find((r) => r.item.id === 'walk_rifle');
+      if (sprintRec?.activeClip && walkRifleRec?.activeClip) {
+        const armedRunClip = buildArmedRunClip(sprintRec.activeClip, walkRifleRec.activeClip);
+        this.clipRecords.push({
+          item: {
+            id: 'armed_run',
+            name: 'جري تكتيكي بالسلاح',
+            slot: 'run',
+            source: 'builtin',
+            duration: Number(armedRunClip.duration.toFixed(2)),
+            category: 'weapon',
+            weaponClass: 'firearm',
+            combatOk: true,
+            loaded: true,
+            note: 'يمزج حركة أرجل الجري مع الجزء العلوي الحقيقي لحركة walk_rifle',
+            matchedBones: loaded.rig.allBoneNames.length,
+            totalTracks: armedRunClip.tracks.length,
+          },
+          rawSourceClip: armedRunClip,
+          sourceRig: loaded.rig,
+          activeClip: armedRunClip,
+        });
+      }
 
       this.rebuildSkeletonHelper();
       this.applyWireframe(this.showWireframe);
@@ -2598,7 +2641,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'crouch';
       } else if (horizSpeed > 5.4) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById('proc_sprint', 0.16, false, 1.12);
+          this.playClipById(this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.16, false, 1.12);
         } else {
           this.playSlotAction('run', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -2705,43 +2748,91 @@ export class ShooterSceneManager {
       this.mixer.update(dt);
     }
 
-    // Exact live weapon-to-hand solver (runs right after animation mixer in BOTH Play & Studio!)
-    if (
-      this.weaponRig &&
-      this.activePreset === 'desert_warrior' &&
-      this.weaponClass === 'firearm' &&
-      !this.isDeadState &&
-      this.reloadTimer <= 0 &&
-      this.weaponSwapTimer <= 0
-    ) {
-      const isLongGun = this.weaponId !== 'pistol';
-      const aimingOrFiring =
-        this.mode === 'play' &&
-        (this.virtualAim ||
-          this.virtualFireHold ||
-          this.shootCooldown > 0 ||
-          this.playHud.stateName === 'weapon_fire' ||
-          this.playHud.stateName === 'gunplay');
-      const holdingTwoHandClip =
-        this.activeClipId === 'walk_rifle' ||
-        this.activeClipId === 'rifle_fire' ||
-        this.activeClipId === 'gunplay';
+    // Exact live weapon-to-hand solver + LeftHandIK + natural finger grip (runs after mixer.update in BOTH Play & Studio!)
+    if (this.weaponRig && this.activePreset === 'desert_warrior') {
+      const isArmed = this.weaponClass === 'firearm' && !this.isDeadState;
+      const isPistol = this.weaponId === 'pistol';
+      const inReload = this.reloadTimer > 0;
+      const inSwap = this.weaponSwapTimer > 0;
+      const reloadProg = this.playHud.reloadProgress;
 
-      if (aimingOrFiring && (!isLongGun || this.virtualAim || this.shootCooldown > 0)) {
-        _forward
-          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-          .normalize();
-        this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
-      } else if (isLongGun && holdingTwoHandClip) {
-        // Connect rifle barrel strictly from RightHand pistol grip -> LeftHand foregrip with optics UP!
-        this.weaponRig.alignWeaponToBothHands(1.0);
-      } else if (!isLongGun && this.mode === 'play') {
-        _forward
-          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.12, -Math.cos(this.camOrbitYaw))
-          .normalize();
-        this.weaponRig.alignActiveWeaponToward(_forward, 0.72);
-      } else {
-        this.weaponRig.alignWeaponToBothHands(0);
+      // Smooth IK/grip weights so transitions between idle, walk, run, aim, reload, and unarmed never pop!
+      const targetRightGrip = isArmed && !inSwap ? 1.0 : 0.0;
+      const reloadReleasesLeftHand = inReload && reloadProg > 0.1 && reloadProg < 0.82;
+      const armedPoseActive =
+        isArmed &&
+        !inSwap &&
+        !reloadReleasesLeftHand &&
+        (this.activeClipId === 'walk_rifle' ||
+          this.activeClipId === 'armed_run' ||
+          this.activeClipId === 'rifle_fire' ||
+          this.activeClipId === 'gunplay' ||
+          this.activeClipId === 'pistol_kneel' ||
+          this.activeClipId === 'proc_reload' ||
+          this.activeClipId === 'walk_crouch_right' ||
+          this.activeClipId === 'crouch_idle');
+      const targetLeftIk = armedPoseActive ? 1.0 : 0.0;
+
+      const blendRate = Math.min(1, dt * 14);
+      this.smoothRightGripWeight = THREE.MathUtils.lerp(this.smoothRightGripWeight, targetRightGrip, blendRate);
+      this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
+
+      // Step 1: Orient weapon socket cleanly (aimed downrange on Aim/Fire/Pistol, or natural two-hand carry on Walk/Run)
+      if (isArmed && !inReload && !inSwap) {
+        const aimingOrFiring =
+          this.mode === 'play' &&
+          (this.virtualAim ||
+            this.virtualFireHold ||
+            this.shootCooldown > 0 ||
+            this.playHud.stateName === 'weapon_fire' ||
+            this.playHud.stateName === 'gunplay');
+        if (aimingOrFiring) {
+          _forward
+            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+            .normalize();
+          this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
+        } else if (!isPistol && armedPoseActive) {
+          this.weaponRig.alignWeaponToBothHands(0.92);
+        } else if (isPistol && this.mode === 'play') {
+          _forward
+            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.12, -Math.cos(this.camOrbitYaw))
+            .normalize();
+          this.weaponRig.alignActiveWeaponToward(_forward, 0.78);
+        } else {
+          this.weaponRig.alignWeaponToBothHands(0);
+        }
+      }
+
+      // Step 2: Analytical 2-bone LeftHandIK locking left PALM dead-center onto SupportHandAnchor!
+      if (
+        this.armBonesIK &&
+        this.smoothLeftIkWeight > 0.01 &&
+        this.weaponRig.getActiveSupportHandWorldPos(this._supportAnchorPos)
+      ) {
+        this.weaponRig.getMuzzleWorldState(this._muzzleScratch, this._weaponFwdWorld);
+        if (this.charWrapper) {
+          this.charWrapper.getWorldDirection(this._charFwdWorld).normalize();
+        } else {
+          this._charFwdWorld.set(0, 0, 1);
+        }
+        solveLeftHandIK(
+          this.armBonesIK,
+          this._supportAnchorPos,
+          this._weaponFwdWorld,
+          this._charFwdWorld,
+          this.smoothLeftIkWeight,
+          isPistol,
+        );
+      }
+
+      // Step 3: Natural asymmetric finger grip curl (trigger finger poised forward, thumb wrapped, left C-clamp!)
+      if (this.armBonesIK && (this.smoothRightGripWeight > 0.01 || this.smoothLeftIkWeight > 0.01)) {
+        applyWeaponFingerGrip(
+          this.armBonesIK,
+          this.smoothRightGripWeight,
+          this.smoothLeftIkWeight,
+          isPistol,
+        );
       }
     }
 

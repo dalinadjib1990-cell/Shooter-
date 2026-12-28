@@ -10,9 +10,12 @@ interface SamplePlayOpts {
 
 const DEFAULT_AUDIO_URLS: Record<string, string> = {
   rifle_fire: '/assets/aistudio/fire_59809e59.wav',
+  rifle_gunshot: '/assets/aistudio/freesound_community-rifle-gunshot-99749_33b24111.mp3',
   bullpup_fire: '/assets/aistudio/fire_8110056a.wav',
   heavy_fire: '/assets/aistudio/fire_0bf07280.wav',
+  shotgun_blast: '/assets/aistudio/freesound_community-080902_shotgun-39753_b98240d7.mp3',
   mg_fire: '/assets/aistudio/dennish18-machine-gun-129929_cc7742c9.mp3',
+  hmg_burst: '/assets/aistudio/freesound_community-heavymachinegun-6998_fe6a6495.mp3',
   pistol_fire: '/assets/aistudio/sfxmint-impact-gunshot-25_4d31046a.wav',
   sniper_fire_a: '/assets/aistudio/freesound_community-sniper-rifle-firing-shot-with-echo-1-96422_ba4d20b3.mp3',
   sniper_fire_b: '/assets/aistudio/dennish18-sniper-rifle-129927_a08b8956.mp3',
@@ -45,6 +48,7 @@ export class ShooterAudio {
   private readonly decodingKeys = new Set<string>();
   private preloadStarted = false;
   private sniperAlt = false;
+  private rifleAlt = false;
   private shellTimer: number | null = null;
   public muted = false;
 
@@ -244,7 +248,14 @@ export class ShooterAudio {
         return;
       }
     } else if (weaponId === 'shotgun') {
-      if (this.playAsset('heavy_fire', { volume: 0.9, playbackRate: 0.84 + Math.random() * 0.06, fadeOut: 0.2 })) {
+      if (
+        this.playAsset('shotgun_blast', {
+          volume: 0.92,
+          playbackRate: 0.96 + Math.random() * 0.08,
+          fadeOut: 0.18,
+        }) ||
+        this.playAsset('heavy_fire', { volume: 0.9, playbackRate: 0.84 + Math.random() * 0.06, fadeOut: 0.2 })
+      ) {
         this.scheduleShellBounce(340, 0.24);
         return;
       }
@@ -260,6 +271,24 @@ export class ShooterAudio {
         return;
       }
     } else if (weaponId === 'smg') {
+      const hmgBuf = this.decodedAssets.get('hmg_burst');
+      if (hmgBuf) {
+        // Slice a crisp single heavy-machine-gun punch from randomized active points in the burst track
+        const maxOff = Math.max(0.05, Math.min(8.0, hmgBuf.duration - 0.5));
+        const offset = 0.05 + Math.random() * maxOff;
+        if (
+          this.playBuffer(hmgBuf, {
+            offset,
+            duration: 0.17,
+            volume: 0.76,
+            playbackRate: 0.98 + Math.random() * 0.09,
+            fadeOut: 0.06,
+          })
+        ) {
+          this.scheduleShellBounce(210, 0.16);
+          return;
+        }
+      }
       if (
         this.playAsset('mg_fire', {
           volume: 0.72,
@@ -281,21 +310,32 @@ export class ShooterAudio {
           duration: 0.45,
           fadeOut: 0.1,
         }) ||
-        this.playAsset('rifle_fire', { volume: 0.76, playbackRate: 1.08 + Math.random() * 0.07, duration: 0.42, fadeOut: 0.1 })
+        this.playAsset('rifle_gunshot', { volume: 0.8, playbackRate: 1.06 + Math.random() * 0.06, fadeOut: 0.12 })
       ) {
         this.scheduleShellBounce(230, 0.18);
         return;
       }
-    } else if (
-      this.playAsset('rifle_fire', {
-        volume: 0.78,
-        playbackRate: 0.96 + Math.random() * 0.08,
-        duration: 0.48,
-        fadeOut: 0.12,
-      })
-    ) {
-      this.scheduleShellBounce(250, 0.2);
-      return;
+    } else {
+      this.rifleAlt = !this.rifleAlt;
+      const primary = this.rifleAlt ? 'rifle_gunshot' : 'rifle_fire';
+      const fallback = this.rifleAlt ? 'rifle_fire' : 'rifle_gunshot';
+      if (
+        this.playAsset(primary, {
+          volume: primary === 'rifle_gunshot' ? 0.86 : 0.78,
+          playbackRate: 0.96 + Math.random() * 0.08,
+          duration: 0.65,
+          fadeOut: 0.14,
+        }) ||
+        this.playAsset(fallback, {
+          volume: 0.78,
+          playbackRate: 0.96 + Math.random() * 0.08,
+          duration: 0.52,
+          fadeOut: 0.12,
+        })
+      ) {
+        this.scheduleShellBounce(250, 0.2);
+        return;
+      }
     }
 
     // Procedural Web Audio fallback before assets finish decoding

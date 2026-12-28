@@ -20,6 +20,8 @@ export interface AttachedWeaponRig {
   resetAimAlignment: () => void;
   /** Returns active weapon's world barrel tip and normalized world forward vector. */
   getMuzzleWorldState: (outPos: THREE.Vector3, outDir: THREE.Vector3) => void;
+  /** Returns active weapon's exact SupportHandAnchor world position (for LeftHandIK). */
+  getActiveSupportHandWorldPos: (outPos: THREE.Vector3) => boolean;
   dispose: () => void;
 }
 
@@ -32,24 +34,29 @@ interface WeaponNormalizeCfg {
   gripFracY: number;
   /** Exact barrel tip Y relative to canonical grip (fraction of normalized height) */
   muzzleFracY: number;
+  /** Measured SupportHandPosition relative to canonical GripPosition (in meters, canonical +Z barrel) */
+  supportPos: [number, number, number];
+  /** Forward clearance offset (meters) so stocks/scopes never clip into cheek or chin */
+  gripOffsetZ?: number;
+  gripOffsetY?: number;
   isMelee?: boolean;
 }
 
 /**
- * Exact raw-GLB-to-canonical mapping derived from Node world-space mesh silhouettes:
+ * Exact raw-GLB-to-canonical mapping + measured SupportHandPosition anchors
+ * derived straight from real vertex silhouettes in Node:
  *  - q-guns50-* (assault_rifle, bullpup, sniper, shotgun, smg): barrel = +X, top = +Y => rotY = -PI/2 maps +X -> +Z!
  *  - k-weapon-pistolsilencer: barrel = +Z, top = +Y => rotY = 0!
  *  - k-weapon-knife-sharp: blade tip = +Y => melee upright!
- *  - White/unrealistic launcher.glb removed completely.
  */
 const NORMALIZE_CONFIG: Record<Exclude<WeaponId, 'unarmed'>, WeaponNormalizeCfg> = {
-  assault_rifle: { id: 'assault_rifle', rotY: -Math.PI / 2, gripFracZ: 0.32, gripFracY: 0.44, muzzleFracY: 0.76 },
-  bullpup:       { id: 'bullpup',       rotY: -Math.PI / 2, gripFracZ: 0.46, gripFracY: 0.38, muzzleFracY: 0.84 },
-  sniper:        { id: 'sniper',        rotY: -Math.PI / 2, gripFracZ: 0.30, gripFracY: 0.40, muzzleFracY: 0.74 },
-  shotgun:       { id: 'shotgun',       rotY: -Math.PI / 2, gripFracZ: 0.31, gripFracY: 0.44, muzzleFracY: 0.75 },
-  smg:           { id: 'smg',           rotY: -Math.PI / 2, gripFracZ: 0.39, gripFracY: 0.44, muzzleFracY: 0.80 },
-  pistol:        { id: 'pistol',        rotY: 0,            gripFracZ: 0.22, gripFracY: 0.36, muzzleFracY: 0.86 },
-  knife:         { id: 'knife',         rotY: 0,            gripFracZ: 0.50, gripFracY: 0.18, muzzleFracY: 1.0, isMelee: true },
+  assault_rifle: { id: 'assault_rifle', rotY: -Math.PI / 2, gripFracZ: 0.32, gripFracY: 0.44, muzzleFracY: 0.76, supportPos: [0, 0.042, 0.285], gripOffsetZ: 0.025, gripOffsetY: -0.015 },
+  bullpup:       { id: 'bullpup',       rotY: -Math.PI / 2, gripFracZ: 0.46, gripFracY: 0.38, muzzleFracY: 0.84, supportPos: [0, 0.024, 0.218], gripOffsetZ: 0.02,  gripOffsetY: -0.012 },
+  sniper:        { id: 'sniper',        rotY: -Math.PI / 2, gripFracZ: 0.30, gripFracY: 0.40, muzzleFracY: 0.74, supportPos: [0, 0.014, 0.307], gripOffsetZ: 0.042, gripOffsetY: -0.022 },
+  shotgun:       { id: 'shotgun',       rotY: -Math.PI / 2, gripFracZ: 0.31, gripFracY: 0.44, muzzleFracY: 0.75, supportPos: [0, -0.004, 0.325], gripOffsetZ: 0.028, gripOffsetY: -0.014 },
+  smg:           { id: 'smg',           rotY: -Math.PI / 2, gripFracZ: 0.39, gripFracY: 0.44, muzzleFracY: 0.80, supportPos: [0, 0.068, 0.175], gripOffsetZ: 0.032, gripOffsetY: -0.025 },
+  pistol:        { id: 'pistol',        rotY: 0,            gripFracZ: 0.22, gripFracY: 0.36, muzzleFracY: 0.86, supportPos: [-0.016, -0.022, 0.012], gripOffsetZ: 0.01, gripOffsetY: 0 },
+  knife:         { id: 'knife',         rotY: 0,            gripFracZ: 0.50, gripFracY: 0.18, muzzleFracY: 1.0,  supportPos: [0, 0, 0], isMelee: true },
 };
 
 // Reusable scratch math objects (zero GC churn per frame)
@@ -166,12 +173,25 @@ function normalizeWeaponObject(
     };
   }
 
-  // Firearm: grip pivot strictly at (0,0,0), barrel strictly +Z, optic strictly +Y
+  // Firearm: grip pivot strictly at (0,0,0) shifted gently forward for shoulder/cheek clearance, barrel strictly +Z
   const gripZ = scaledBox.min.z + scaledSize.z * cfg.gripFracZ;
   const gripY = scaledBox.min.y + scaledSize.y * cfg.gripFracY;
-  inner.position.set(-scaledCenter.x, -gripY, -gripZ);
+  const offZ = (cfg.gripOffsetZ ?? 0) * boneScale;
+  const offY = (cfg.gripOffsetY ?? 0) * boneScale;
+  inner.position.set(-scaledCenter.x, -gripY + offY, -gripZ + offZ);
 
   holder.add(inner);
+
+  // Per-weapon SupportHandAnchor node for exact LeftHandIK placement
+  const supportAnchor = new THREE.Object3D();
+  supportAnchor.name = `SupportHandAnchor_${cfg.id}`;
+  supportAnchor.position.set(
+    cfg.supportPos[0] * boneScale,
+    cfg.supportPos[1] * boneScale + offY,
+    cfg.supportPos[2] * boneScale + offZ,
+  );
+  holder.add(supportAnchor);
+
   holder.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh) {
@@ -200,8 +220,8 @@ function normalizeWeaponObject(
     }
   });
 
-  const muzzleZ = scaledBox.max.z - gripZ + 0.015 * boneScale;
-  const muzzleY = scaledBox.min.y + scaledSize.y * cfg.muzzleFracY - gripY;
+  const muzzleZ = scaledBox.max.z - gripZ + offZ + 0.015 * boneScale;
+  const muzzleY = scaledBox.min.y + scaledSize.y * cfg.muzzleFracY - gripY + offY;
 
   return {
     group: holder,
@@ -337,10 +357,15 @@ export function attachDesertWarriorWeapons(
     spine2Bone.add(backContainer);
   }
 
-  // --- Active Muzzle Anchor ---
+  // --- Active Muzzle & LeftHandIK Support Anchor ---
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.name = 'DW_ActiveMuzzlePoint';
   firearmHandPivot.add(muzzlePoint);
+
+  const supportPoint = new THREE.Object3D();
+  supportPoint.name = 'DW_ActiveSupportHandPoint';
+  supportPoint.position.set(0, 0.03 * s, 0.28 * s);
+  firearmHandPivot.add(supportPoint);
 
   // --- Weapon Instance Maps (Hand + Back Clones) ---
   const handMeshes = new Map<WeaponId, THREE.Group>();
@@ -404,15 +429,24 @@ export function attachDesertWarriorWeapons(
     customFirearm.visible = spec.weaponClass === 'firearm' && hasCustomFirearm;
     customMelee.visible = spec.weaponClass === 'melee' && hasCustomMelee;
 
-    // Update exact muzzle tip for the active firearm!
+    // Update exact muzzle tip & SupportHandPosition anchor for the active firearm!
     if (hasCustomFirearm && spec.weaponClass === 'firearm') {
       muzzlePoint.position.set(0, 0.05 * s, 0.65 * s);
+      supportPoint.position.set(0, 0.02 * s, 0.28 * s);
     } else if (spec.weaponClass === 'firearm') {
       const mPos =
         muzzleLocalPositions.get(activeWeaponId) ??
         muzzleLocalPositions.get('assault_rifle');
       if (mPos) {
         muzzlePoint.position.copy(mPos);
+      }
+      const cfg = NORMALIZE_CONFIG[activeWeaponId as Exclude<WeaponId, 'unarmed'>];
+      if (cfg) {
+        supportPoint.position.set(
+          cfg.supportPos[0] * s,
+          (cfg.supportPos[1] + (cfg.gripOffsetY ?? 0)) * s,
+          (cfg.supportPos[2] + (cfg.gripOffsetZ ?? 0)) * s,
+        );
       }
     }
 
@@ -524,8 +558,8 @@ export function attachDesertWarriorWeapons(
     disposeGroupChildren(socket);
 
     const cfg: WeaponNormalizeCfg = cls === 'firearm'
-      ? { id: 'assault_rifle', rotY: 0, gripFracZ: 0.35, gripFracY: 0.4, muzzleFracY: 0.65 }
-      : { id: 'knife', rotY: 0, gripFracZ: 0.5, gripFracY: 0.2, muzzleFracY: 1, isMelee: true };
+      ? { id: 'assault_rifle', rotY: 0, gripFracZ: 0.35, gripFracY: 0.4, muzzleFracY: 0.65, supportPos: [0, 0.02, 0.28] }
+      : { id: 'knife', rotY: 0, gripFracZ: 0.5, gripFracY: 0.2, muzzleFracY: 1, supportPos: [0, 0, 0], isMelee: true };
 
     const normalized = normalizeWeaponObject(
       obj,
@@ -628,6 +662,13 @@ export function attachDesertWarriorWeapons(
     outDir.set(0, 0, 1).applyQuaternion(_desiredWorldQuat).normalize();
   };
 
+  const getActiveSupportHandWorldPos = (outPos: THREE.Vector3): boolean => {
+    if (WEAPON_SPECS[activeWeaponId].weaponClass !== 'firearm') return false;
+    firearmHandPivot.updateWorldMatrix(true, true);
+    supportPoint.getWorldPosition(outPos);
+    return true;
+  };
+
   // Default: unarmed hand ready, rifle carried diagonally across back vest!
   setLoadout('unarmed', 'assault_rifle');
 
@@ -659,6 +700,7 @@ export function attachDesertWarriorWeapons(
     alignWeaponToBothHands,
     resetAimAlignment,
     getMuzzleWorldState,
+    getActiveSupportHandWorldPos,
     dispose,
   };
 }
