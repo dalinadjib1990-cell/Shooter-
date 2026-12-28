@@ -10,13 +10,19 @@ interface SamplePlayOpts {
 
 const DEFAULT_AUDIO_URLS: Record<string, string> = {
   rifle_fire: '/assets/aistudio/fire_59809e59.wav',
+  bullpup_fire: '/assets/aistudio/fire_8110056a.wav',
   heavy_fire: '/assets/aistudio/fire_0bf07280.wav',
+  mg_fire: '/assets/aistudio/dennish18-machine-gun-129929_cc7742c9.mp3',
   pistol_fire: '/assets/aistudio/sfxmint-impact-gunshot-25_4d31046a.wav',
   sniper_fire_a: '/assets/aistudio/freesound_community-sniper-rifle-firing-shot-with-echo-1-96422_ba4d20b3.mp3',
   sniper_fire_b: '/assets/aistudio/dennish18-sniper-rifle-129927_a08b8956.mp3',
   reload_rifle: '/assets/aistudio/freesound_community-m4-rifle-reload-103528_7a35191f.mp3',
+  reload_shotgun: '/assets/aistudio/reload_f710eca3.wav',
+  reload_pistol: '/assets/aistudio/reloadclip_d58b2b3f.wav',
   reload_fast: '/assets/aistudio/reload_4c708b42.wav',
+  pistol_draw: '/assets/aistudio/freesound_community-pistol-draw-unholster-80799_3277631c.mp3',
   equip_draw: '/assets/aistudio/hide_0618bb5e.wav',
+  gear_drag: '/assets/aistudio/magiaz-arrastando-428174_59d64387.mp3',
   shell_bounce: '/assets/aistudio/freesound_community-30-shell-bouncing-87453_30fd55f0.mp3',
   hit_impact: '/assets/aistudio/sfxmint-impact-gunshot-09_1a5855cf.wav',
   explosion_far: '/assets/aistudio/mixkit-epic-impact-afar-explosion-2782_92bda242.wav',
@@ -254,12 +260,29 @@ export class ShooterAudio {
         return;
       }
     } else if (weaponId === 'smg') {
-      if (this.playAsset('rifle_fire', { volume: 0.62, playbackRate: 1.24 + Math.random() * 0.1, duration: 0.32, fadeOut: 0.08 })) {
-        this.scheduleShellBounce(210, 0.15);
+      if (
+        this.playAsset('mg_fire', {
+          volume: 0.72,
+          offset: 0.02,
+          duration: 0.24,
+          playbackRate: 1.02 + Math.random() * 0.08,
+          fadeOut: 0.07,
+        }) ||
+        this.playAsset('rifle_fire', { volume: 0.62, playbackRate: 1.24 + Math.random() * 0.1, duration: 0.32, fadeOut: 0.08 })
+      ) {
+        this.scheduleShellBounce(210, 0.16);
         return;
       }
     } else if (weaponId === 'bullpup') {
-      if (this.playAsset('rifle_fire', { volume: 0.76, playbackRate: 1.08 + Math.random() * 0.07, duration: 0.42, fadeOut: 0.1 })) {
+      if (
+        this.playAsset('bullpup_fire', {
+          volume: 0.8,
+          playbackRate: 1.0 + Math.random() * 0.06,
+          duration: 0.45,
+          fadeOut: 0.1,
+        }) ||
+        this.playAsset('rifle_fire', { volume: 0.76, playbackRate: 1.08 + Math.random() * 0.07, duration: 0.42, fadeOut: 0.1 })
+      ) {
         this.scheduleShellBounce(230, 0.18);
         return;
       }
@@ -408,23 +431,35 @@ export class ShooterAudio {
     this.ensureContext();
     if (this.playCustom('reload', weaponId, 0.82)) return;
 
-    const useM4Reload =
-      weaponId === 'assault_rifle' || weaponId === 'bullpup' || weaponId === 'sniper';
+    const reloadKey =
+      weaponId === 'pistol'
+        ? 'reload_pistol'
+        : weaponId === 'shotgun'
+          ? 'reload_shotgun'
+          : weaponId === 'smg'
+            ? 'reload_fast'
+            : 'reload_rifle';
 
-    if (useM4Reload) {
-      const m4Buf = this.decodedAssets.get('reload_rifle');
-      if (m4Buf) {
-        // Fit the full crisp mag-out/mag-in/bolt-rack nicely inside reloadDurationSec
-        const rate = Math.max(0.85, Math.min(2.2, m4Buf.duration / Math.max(1.1, reloadDurationSec * 1.4)));
-        if (this.playBuffer(m4Buf, { volume: 0.78, playbackRate: rate, fadeOut: 0.2 })) {
+    const preferredBuf = this.decodedAssets.get(reloadKey);
+    if (preferredBuf) {
+      if (reloadKey === 'reload_rifle') {
+        const rate = Math.max(0.85, Math.min(2.2, preferredBuf.duration / Math.max(1.1, reloadDurationSec * 1.4)));
+        if (this.playBuffer(preferredBuf, { volume: 0.8, playbackRate: rate, fadeOut: 0.2 })) {
+          return;
+        }
+      } else {
+        const trimOffset = Math.min(0.38, Math.max(0, preferredBuf.duration - 0.5));
+        const activeDur = Math.max(0.45, preferredBuf.duration - trimOffset);
+        const rate = Math.max(0.88, Math.min(1.85, activeDur / Math.max(0.75, reloadDurationSec * 1.15)));
+        if (this.playBuffer(preferredBuf, { volume: 0.84, offset: trimOffset, playbackRate: rate, fadeOut: 0.16 })) {
           return;
         }
       }
     }
 
-    // Fast tactical mag/bolt reload for SMG, Pistol, Shotgun (or fallback while M4 decodes)
+    // Fallback to fast reload clip if preferred clip is still decoding
     const fastBuf = this.decodedAssets.get('reload_fast');
-    if (fastBuf) {
+    if (fastBuf && reloadKey !== 'reload_fast') {
       const trimOffset = Math.min(0.35, Math.max(0, fastBuf.duration - 0.5));
       const activeDur = Math.max(0.45, fastBuf.duration - trimOffset);
       const rate = Math.max(0.88, Math.min(1.85, activeDur / Math.max(0.8, reloadDurationSec * 1.2)));
@@ -453,7 +488,22 @@ export class ShooterAudio {
 
   public playEquip(weaponId?: WeaponId) {
     this.ensureContext();
-    if (this.playCustom('equip', weaponId, 0.78)) return;
+    if (this.playCustom('equip', weaponId, 0.82)) return;
+
+    // Real uploaded pistol unholster draw sound ("سحب المسدس")!
+    if (weaponId === 'pistol') {
+      if (this.playAsset('pistol_draw', { volume: 0.9, playbackRate: 1.0 + Math.random() * 0.05 })) {
+        return;
+      }
+    }
+
+    // Subtle cloth/gear slide when unsheathing knife or swapping heavy weapon
+    if (weaponId === 'knife') {
+      if (this.playAsset('gear_drag', { offset: 0.08, duration: 0.42, volume: 0.42, playbackRate: 1.35, fadeOut: 0.12 })) {
+        return;
+      }
+    }
+
     // User-uploaded pocket/holster draw sound (hide_0618bb5e.wav): trim 0.06s lead silence & boost gain (peak was 0.26)
     const rate =
       weaponId === 'pistol' || weaponId === 'knife'

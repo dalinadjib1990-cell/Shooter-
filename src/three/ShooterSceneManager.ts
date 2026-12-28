@@ -709,7 +709,7 @@ export class ShooterSceneManager {
       this.autoRigged = false;
       this.facingOffsetDeg = 0;
 
-      // Attach full 7-weapon tactical arsenal (RightHand active socket + Spine2 diagonal back holster!)
+      // Attach full 7-weapon tactical arsenal (RightHand grip + LeftHand two-hand alignment + Spine2 back holster!)
       if (loaded.rightHandBone) {
         this.weaponRig = attachDesertWarriorWeapons(
           loaded.rightHandBone,
@@ -717,6 +717,7 @@ export class ShooterSceneManager {
           () => {
             if (!this.disposed) this.emitState();
           },
+          loaded.leftHandBone,
         );
         this.weaponRig.setLoadout(this.weaponId, this.backWeaponId);
         this.muzzlePoint = this.weaponRig.muzzlePoint;
@@ -797,9 +798,9 @@ export class ShooterSceneManager {
       if (this.mode === 'play' && this.charWrapper) {
         this.charWrapper.position.copy(this.playerPos);
         this.charWrapper.rotation.y = this.playerYaw;
-        this.selectClip(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08);
+        this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.08, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
       } else {
-        this.selectClip(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08);
+        this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.08, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
         this.setCameraPreset('iso');
       }
 
@@ -1304,7 +1305,12 @@ export class ShooterSceneManager {
       this.activeClipId = clipId;
       return true;
     }
-    if (this.activeClipId === clipId && !loopOnce) return true;
+    if (this.activeClipId === clipId && !loopOnce) {
+      if (this.currentAction && Math.abs(this.currentAction.getEffectiveTimeScale() - timeScale) > 0.01) {
+        this.currentAction.setEffectiveTimeScale(timeScale);
+      }
+      return true;
+    }
     return this.playLoadedRecord(rec, fade, loopOnce, timeScale, false);
   }
 
@@ -1674,7 +1680,8 @@ export class ShooterSceneManager {
 
     if (this.activePreset === 'desert_warrior') {
       if (spec.weaponClass === 'firearm') {
-        this.playClipById('proc_armed_idle', 0.14, false, 1.0);
+        // Real Mixamo two-handed rifle hold immediately on selecting any firearm in Studio!
+        this.playClipById('walk_rifle', 0.14, false, 0.06);
       } else if (spec.weaponClass === 'melee') {
         this.playClipById('sword_slash', 0.12, true, 1.0);
       } else {
@@ -2101,7 +2108,7 @@ export class ShooterSceneManager {
     this.playHud.activeAction = 'وقوف';
     this.actionLockTimer = 0;
     if (this.activePreset === 'desert_warrior') {
-      this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.15, false, 1.0);
+      this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.15, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
     }
     this.emitState();
   }
@@ -2335,6 +2342,14 @@ export class ShooterSceneManager {
           const nextId = this.pendingSwapWeaponId;
           this.pendingSwapWeaponId = null;
           this.applyLoadoutImmediate(nextId);
+          // Immediately transition into real Mixamo rifle hold (or lowered closed-hand unarmed idle)
+          if (this.activePreset === 'desert_warrior') {
+            if (WEAPON_SPECS[nextId].weaponClass === 'firearm') {
+              this.playClipById('walk_rifle', 0.12, false, 0.05);
+            } else if (nextId === 'unarmed') {
+              this.playClipById('proc_idle', 0.14, false, 1.0);
+            }
+          }
         }
         this.emitState();
       }
@@ -2605,16 +2620,18 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'walk';
       } else {
         if (this.activePreset === 'desert_warrior') {
-          const idleClip = this.virtualAim
-            ? 'pistol_kneel'
-            : this.weaponClass === 'firearm'
-              ? 'proc_armed_idle'
-              : 'proc_idle';
-          this.playClipById(idleClip, 0.18, false, 1.0);
+          if (this.virtualAim && this.weaponClass === 'firearm') {
+            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.14, false, 0.08);
+          } else if (this.weaponClass === 'firearm') {
+            // Stay in the REAL Mixamo rifle-holding animation (gentle breathing hold at 0.05x!)
+            this.playClipById('walk_rifle', 0.18, false, 0.05);
+          } else {
+            this.playClipById('proc_idle', 0.18, false, 1.0);
+          }
         } else {
           this.playSlotAction('idle', 0.22);
         }
-        this.playHud.activeAction = this.virtualAim ? 'تصويب' : this.weaponClass === 'firearm' ? 'استعداد بالسلاح' : 'وقوف';
+        this.playHud.activeAction = this.virtualAim ? 'تصويب' : this.weaponClass === 'firearm' ? 'حمل السلاح' : 'وقوف';
         this.playHud.stateName = this.virtualAim ? 'weapon_aim' : this.weaponClass === 'firearm' ? 'armed_idle' : 'idle';
       }
     }
@@ -2627,24 +2644,7 @@ export class ShooterSceneManager {
       this.camera.updateProjectionMatrix();
     }
 
-    // Keep barrel cleanly aligned forward when holding/aiming/firing any firearm!
-    if (this.weaponRig && this.weaponClass === 'firearm' && !this.isDeadState && this.reloadTimer <= 0 && this.weaponSwapTimer <= 0) {
-      const strongAlign =
-        this.virtualAim ||
-        this.virtualFireHold ||
-        this.shootCooldown > 0 ||
-        this.playHud.stateName === 'weapon_fire' ||
-        this.playHud.stateName === 'gunplay';
-      const readyAlign = strongAlign || this.playHud.stateName === 'armed_idle';
-      if (readyAlign) {
-        _forward
-          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * (strongAlign ? 0.35 : 0.15), -Math.cos(this.camOrbitYaw))
-          .normalize();
-        this.weaponRig.alignActiveWeaponToward(_forward, strongAlign ? 0.96 : 0.65);
-      } else {
-        this.weaponRig.alignActiveWeaponToward(_forward, 0);
-      }
-    }
+    // Hand-grip / aim alignment runs cleanly after mixer.update inside tick()!
 
     const camDist = this.virtualAim ? (this.weaponId === 'sniper' ? 2.45 : 3.1) : 4.6;
     const camHeight = (this.virtualAim ? 1.66 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
@@ -2703,6 +2703,46 @@ export class ShooterSceneManager {
     // Animation Mixer update
     if (this.mixer && this.isPlaying) {
       this.mixer.update(dt);
+    }
+
+    // Exact live weapon-to-hand solver (runs right after animation mixer in BOTH Play & Studio!)
+    if (
+      this.weaponRig &&
+      this.activePreset === 'desert_warrior' &&
+      this.weaponClass === 'firearm' &&
+      !this.isDeadState &&
+      this.reloadTimer <= 0 &&
+      this.weaponSwapTimer <= 0
+    ) {
+      const isLongGun = this.weaponId !== 'pistol';
+      const aimingOrFiring =
+        this.mode === 'play' &&
+        (this.virtualAim ||
+          this.virtualFireHold ||
+          this.shootCooldown > 0 ||
+          this.playHud.stateName === 'weapon_fire' ||
+          this.playHud.stateName === 'gunplay');
+      const holdingTwoHandClip =
+        this.activeClipId === 'walk_rifle' ||
+        this.activeClipId === 'rifle_fire' ||
+        this.activeClipId === 'gunplay';
+
+      if (aimingOrFiring && (!isLongGun || this.virtualAim || this.shootCooldown > 0)) {
+        _forward
+          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+          .normalize();
+        this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
+      } else if (isLongGun && holdingTwoHandClip) {
+        // Connect rifle barrel strictly from RightHand pistol grip -> LeftHand foregrip with optics UP!
+        this.weaponRig.alignWeaponToBothHands(1.0);
+      } else if (!isLongGun && this.mode === 'play') {
+        _forward
+          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.12, -Math.cos(this.camOrbitYaw))
+          .normalize();
+        this.weaponRig.alignActiveWeaponToward(_forward, 0.72);
+      } else {
+        this.weaponRig.alignWeaponToBothHands(0);
+      }
     }
 
     // Studio mode auto-VFX preview when viewing Shoot or Melee clips

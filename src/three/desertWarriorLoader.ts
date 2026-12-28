@@ -10,6 +10,7 @@ export interface DesertWarriorCharacterResult {
   info: CharacterInfo;
   restHipsPosition: THREE.Vector3;
   rightHandBone: THREE.Object3D | null;
+  leftHandBone: THREE.Object3D | null;
   spine2Bone: THREE.Object3D | null;
 }
 
@@ -154,6 +155,10 @@ export async function loadDesertWarriorCharacter(
     model.getObjectByName('mixamorigRightHand') ??
     rig.canonicalToBone.get('RightHand')?.bone ??
     null;
+  const leftHandBone =
+    model.getObjectByName('mixamorigLeftHand') ??
+    rig.canonicalToBone.get('LeftHand')?.bone ??
+    null;
   const spine2Bone =
     model.getObjectByName('mixamorigSpine2') ??
     rig.canonicalToBone.get('UpperChest')?.bone ??
@@ -188,6 +193,7 @@ export async function loadDesertWarriorCharacter(
     info,
     restHipsPosition,
     rightHandBone,
+    leftHandBone,
     spine2Bone,
   };
 }
@@ -295,30 +301,46 @@ export function createDesertWarriorProceduralFallbacks(
 
   const results: Array<{ id: string; name: string; slot: 'idle' | 'run' | 'walk' | 'custom'; clip: THREE.AnimationClip; note: string }> = [];
 
-  // 1) Tactical Breathing Idle (verified upright stance facing +Z with relaxed arms down at sides)
+  // 1) Normal Relaxed Closed-Hand Standing Idle (arms lowered close beside thighs, fingers gently closed!)
   const ti = [0, 1.3, 2.6];
+  const closedQ = (bone: string, q: [number, number, number, number]) => {
+    if (!restMap.has(bone)) return null;
+    const vals: number[] = [];
+    for (let i = 0; i < ti.length; i++) vals.push(q[0], q[1], q[2], q[3]);
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, ti, vals);
+  };
   const idleTracks = [
-    trackHipY(ti, [0, -1.2, 0]),
-    trackQ('mixamorigSpine', ti, [[0.03, 0, 0], [0.06, 0, 0], [0.03, 0, 0]]),
-    trackQ('mixamorigSpine1', ti, [[0.02, 0, 0], [0.04, 0, 0], [0.02, 0, 0]]),
-    trackQ('mixamorigHead', ti, [[-0.03, 0.04, 0], [-0.05, -0.04, 0], [-0.03, 0.04, 0]]),
-    // Lower arms down beside hips (+X) with natural slight forward elbow bend (L:+Z, R:-Z)
-    trackQ('mixamorigLeftArm', ti, [[1.22, 0, 0.14], [1.2, 0, 0.16], [1.22, 0, 0.14]]),
-    trackQ('mixamorigLeftForeArm', ti, [[0, 0, 0.34], [0, 0, 0.4], [0, 0, 0.34]]),
-    trackQ('mixamorigRightArm', ti, [[1.22, 0, -0.14], [1.2, 0, -0.16], [1.22, 0, -0.14]]),
-    trackQ('mixamorigRightForeArm', ti, [[0, 0, -0.34], [0, 0, -0.4], [0, 0, -0.34]]),
-    // Slight athletic knee flex (thigh +X forward, knee -X backward)
-    trackQ('mixamorigLeftUpLeg', ti, [[0.08, 0.04, 0], [0.1, 0.04, 0], [0.08, 0.04, 0]]),
-    trackQ('mixamorigLeftLeg', ti, [[-0.1, 0, 0], [-0.14, 0, 0], [-0.1, 0, 0]]),
-    trackQ('mixamorigRightUpLeg', ti, [[0.05, -0.04, 0], [0.07, -0.04, 0], [0.05, -0.04, 0]]),
-    trackQ('mixamorigRightLeg', ti, [[-0.08, 0, 0], [-0.12, 0, 0], [-0.08, 0, 0]]),
+    trackHipY(ti, [0, -0.7, 0]),
+    trackQ('mixamorigSpine', ti, [[0.02, 0, 0], [0.04, 0, 0], [0.02, 0, 0]]),
+    trackQ('mixamorigSpine1', ti, [[0.015, 0, 0], [0.032, 0, 0], [0.015, 0, 0]]),
+    trackQ('mixamorigHead', ti, [[-0.02, 0.03, 0], [-0.035, -0.03, 0], [-0.02, 0.03, 0]]),
+    // Lower arms flush close beside thighs (1.44 rad lowers cleanly past the flared screenshot angle)
+    trackQ('mixamorigLeftArm', ti, [[1.44, 0, 0.04], [1.43, 0, 0.055], [1.44, 0, 0.04]]),
+    trackQ('mixamorigLeftForeArm', ti, [[0, 0, 0.16], [0, 0, 0.2], [0, 0, 0.16]]),
+    trackQ('mixamorigRightArm', ti, [[1.44, 0, -0.04], [1.43, 0, -0.055], [1.44, 0, -0.04]]),
+    trackQ('mixamorigRightForeArm', ti, [[0, 0, -0.16], [0, 0, -0.2], [0, 0, -0.16]]),
+    // Natural slight inward wrist relax + CLOSED hands (verified from walk_rifle.json curl signs!)
+    trackQ('mixamorigLeftHand', ti, [[0, 0, -0.06], [0, 0, -0.06], [0, 0, -0.06]]),
+    trackQ('mixamorigRightHand', ti, [[0, 0, 0.06], [0, 0, 0.06], [0, 0, 0.06]]),
+    closedQ('mixamorigRightHandThumb1', [0.34, -0.04, -0.08, 0.936]),
+    closedQ('mixamorigRightHandThumb2', [-0.18, -0.18, 0.14, 0.956]),
+    closedQ('mixamorigRightHandIndex1', [0.22, 0, 0.02, 0.975]),
+    closedQ('mixamorigRightHandIndex2', [0.46, 0.02, 0, 0.888]),
+    closedQ('mixamorigLeftHandThumb1', [0.28, -0.06, 0.14, 0.948]),
+    closedQ('mixamorigLeftHandIndex1', [0.35, 0.03, -0.03, 0.936]),
+    closedQ('mixamorigLeftHandIndex2', [0.58, -0.04, 0.08, 0.81]),
+    // Grounded relaxed knees
+    trackQ('mixamorigLeftUpLeg', ti, [[0.04, 0.03, 0], [0.055, 0.03, 0], [0.04, 0.03, 0]]),
+    trackQ('mixamorigLeftLeg', ti, [[-0.06, 0, 0], [-0.085, 0, 0], [-0.06, 0, 0]]),
+    trackQ('mixamorigRightUpLeg', ti, [[0.02, -0.03, 0], [0.035, -0.03, 0], [0.02, -0.03, 0]]),
+    trackQ('mixamorigRightLeg', ti, [[-0.05, 0, 0], [-0.075, 0, 0], [-0.05, 0, 0]]),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_idle',
-    name: 'وقوف تكتيكي (تلقائي)',
+    name: 'وقوف طبيعي بيدين مغلقتين',
     slot: 'idle',
     clip: new THREE.AnimationClip('proc_idle', 2.6, idleTracks),
-    note: 'حركة إجرائية بديلة (مُعايَرة على زوايا Mixamo الأصلية)',
+    note: 'وقوف عادي هادئ: ذراعان منخفضتان بجانب الجسم وأصابع مغلقة',
   });
 
   // 2) Sprint (energetic forward lean run cycle around actual rest bones)

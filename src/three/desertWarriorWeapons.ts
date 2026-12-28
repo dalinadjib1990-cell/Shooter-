@@ -15,6 +15,8 @@ export interface AttachedWeaponRig {
   rotateCustomWeapon: (cls: 'firearm' | 'melee') => void;
   /** Gently orients the active firearm barrel straight toward targetDirWorld (enemy/reticle). */
   alignActiveWeaponToward: (targetDirWorld: THREE.Vector3, weight: number) => void;
+  /** Connects long-gun barrel strictly from RightHand grip -> LeftHand foregrip with optics UP! */
+  alignWeaponToBothHands: (weight: number) => void;
   resetAimAlignment: () => void;
   /** Returns active weapon's world barrel tip and normalized world forward vector. */
   getMuzzleWorldState: (outPos: THREE.Vector3, outDir: THREE.Vector3) => void;
@@ -62,18 +64,23 @@ const _yAxis = new THREE.Vector3();
 const _zAxis = new THREE.Vector3();
 const _worldUp = new THREE.Vector3(0, 1, 0);
 
+const _rhWorldPos = new THREE.Vector3();
+const _lhWorldPos = new THREE.Vector3();
+const _twoHandDir = new THREE.Vector3();
+
 /**
- * Exact orthonormal Mixamo RightHand firearm basis verified against desert_warrior.glb:
- *   - weapon +X (right)  -> RH-local (-0.783, 0,  0.622)  [world +X dot = 0.997]
- *   - weapon +Y (optics) -> RH-local (+0.622, 0,  0.783)  [world +Y dot = 0.990]
- *   - weapon +Z (barrel) -> RH-local ( 0.000, 1,  0.000)  [world +Z dot = 0.992]
+ * Exact two-handed Mixamo RightHand firearm basis derived straight from walk_rifle.json
+ * (RightHand -> LeftHand vector = real barrel, optics +Y = world UP):
+ *   - weapon +X (right)  -> RH-local (-0.396, -0.207, 0.894)
+ *   - weapon +Y (optics) -> RH-local ( 0.918, -0.074, 0.390)
+ *   - weapon +Z (barrel) -> RH-local (-0.014,  0.976, 0.219)
  */
 function buildRightHandFirearmQuat(): THREE.Quaternion {
-  const m = new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(-0.783, 0, 0.622).normalize(),
-    new THREE.Vector3(0.622, 0, 0.783).normalize(),
-    new THREE.Vector3(0, 1, 0),
-  );
+  const col0 = new THREE.Vector3(-0.396, -0.207, 0.894).normalize();
+  const col1 = new THREE.Vector3(0.918, -0.074, 0.390).normalize();
+  const col2 = new THREE.Vector3().crossVectors(col0, col1).normalize();
+  const col1Ortho = new THREE.Vector3().crossVectors(col2, col0).normalize();
+  const m = new THREE.Matrix4().makeBasis(col0, col1Ortho, col2);
   return new THREE.Quaternion().setFromRotationMatrix(m);
 }
 
@@ -287,6 +294,7 @@ export function attachDesertWarriorWeapons(
   rightHandBone: THREE.Object3D,
   spine2Bone: THREE.Object3D | null,
   onWeaponsLoaded?: (loadedCount: number) => void,
+  leftHandBone: THREE.Object3D | null = null,
 ): AttachedWeaponRig {
   // Detect Mixamo cm-space vs meter-space reliably from bone children OR Spine2 height
   const rhChild = rightHandBone.children[0];
@@ -575,6 +583,40 @@ export function attachDesertWarriorWeapons(
     firearmHandPivot.quaternion.slerp(_baseQuat, 0.42);
   };
 
+  const alignWeaponToBothHands = (weight: number): void => {
+    const w = THREE.MathUtils.clamp(weight, 0, 1);
+    if (!leftHandBone || w <= 0.001) {
+      firearmHandPivot.quaternion.slerp(firearmBaseQuat, 0.3);
+      return;
+    }
+    firearmHandPivot.getWorldPosition(_rhWorldPos);
+    leftHandBone.getWorldPosition(_lhWorldPos);
+    _twoHandDir.copy(_lhWorldPos).sub(_rhWorldPos);
+    const dist = _twoHandDir.length();
+    // Guard against degenerate frames (e.g. death/breakdance/equip crossover)
+    if (dist < 0.14 || dist > 0.95) {
+      firearmHandPivot.quaternion.slerp(firearmBaseQuat, 0.25);
+      return;
+    }
+    _twoHandDir.normalize();
+
+    rightHandBone.getWorldQuaternion(_parentWorldQuat);
+    _zAxis.copy(_twoHandDir);
+    _xAxis.crossVectors(_worldUp, _zAxis);
+    if (_xAxis.lengthSq() < 0.0001) {
+      _xAxis.set(1, 0, 0);
+    } else {
+      _xAxis.normalize();
+    }
+    _yAxis.crossVectors(_zAxis, _xAxis).normalize();
+    _mat.makeBasis(_xAxis, _yAxis, _zAxis);
+    _desiredWorldQuat.setFromRotationMatrix(_mat);
+    _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
+
+    _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, w);
+    firearmHandPivot.quaternion.slerp(_baseQuat, 0.52);
+  };
+
   const resetAimAlignment = (): void => {
     firearmHandPivot.quaternion.copy(firearmBaseQuat);
   };
@@ -614,6 +656,7 @@ export function attachDesertWarriorWeapons(
     clearCustomWeapon,
     rotateCustomWeapon,
     alignActiveWeaponToward,
+    alignWeaponToBothHands,
     resetAimAlignment,
     getMuzzleWorldState,
     dispose,
