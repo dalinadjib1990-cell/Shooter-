@@ -1,0 +1,6 @@
+{
+  "name": "Shooter 3D",
+  "description": "استوديو ثلاثي الأبعاد لاستيراد الشخصيات بدون تشوه وتكييف الحركات وتجربة لعبة Shooter 3D مع مؤثرات بصرية وتصدير سكربتات Unity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

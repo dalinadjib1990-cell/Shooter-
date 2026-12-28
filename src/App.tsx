@@ -1,0 +1,312 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Code2, Crosshair, Gamepad2, Upload, X, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { BottomDock } from './components/BottomDock';
+import { UnityExportModal } from './components/UnityExportModal';
+import { ShooterSceneManager } from './three/ShooterSceneManager';
+import type { AnimationSlot, SceneSnapshot } from './types';
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const managerRef = useRef<ShooterSceneManager | null>(null);
+  const charInputRef = useRef<HTMLInputElement | null>(null);
+  const motionInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingMotionSlotRef = useRef<AnimationSlot>('custom');
+
+  const [snapshot, setSnapshot] = useState<SceneSnapshot | null>(null);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const manager = new ShooterSceneManager(container, (next) => {
+      setSnapshot(next);
+    });
+    managerRef.current = manager;
+    setSnapshot(manager.getSnapshot());
+
+    return () => {
+      manager.dispose();
+      managerRef.current = null;
+    };
+  }, []);
+
+  // Keyboard shortcut 'H' to collapse/expand bottom dock
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+        return;
+      }
+      if (e.code === 'KeyH') {
+        setDockCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const openCharacterPicker = useCallback(() => {
+    charInputRef.current?.click();
+  }, []);
+
+  const openMotionPicker = useCallback((slot?: AnimationSlot) => {
+    pendingMotionSlotRef.current = slot ?? 'custom';
+    motionInputRef.current?.click();
+  }, []);
+
+  const handleCharacterFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && managerRef.current) {
+      await managerRef.current.importCharacterFile(file);
+    }
+    e.target.value = '';
+  }, []);
+
+  const handleMotionFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0 && managerRef.current) {
+      await managerRef.current.importMotionFiles(files, pendingMotionSlotRef.current);
+    }
+    e.target.value = '';
+  }, []);
+
+  const handleDrop = useCallback(async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const manager = managerRef.current;
+    if (!manager || !e.dataTransfer.files.length) return;
+
+    const files = Array.from(e.dataTransfer.files);
+    const valid = files.filter((f) => /\.(glb|gltf|fbx|obj)$/i.test(f.name));
+    if (valid.length === 0) return;
+
+    // Heuristic: if file name looks like a motion/animation OR user already uploaded a character and drops additional fbx/glb files
+    const firstFile = valid[0];
+    const looksLikeMotion = /walk|run|idle|shoot|fire|attack|melee|jump|combat|sprint|reload|death|مشي|جري|قتال/i.test(
+      firstFile.name,
+    );
+    if (looksLikeMotion || (snapshot?.character.source === 'uploaded' && valid.length > 1)) {
+      await manager.importMotionFiles(valid);
+    } else {
+      await manager.importCharacterFile(firstFile);
+      if (valid.length > 1) {
+        await manager.importMotionFiles(valid.slice(1));
+      }
+    }
+  }, [snapshot?.character.source]);
+
+  return (
+    <div
+      className="relative w-full h-full overflow-hidden bg-[#0c0f14]"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDragging) setIsDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDragging(false);
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Hidden File Inputs */}
+      <input
+        ref={charInputRef}
+        type="file"
+        accept=".glb,.gltf,.fbx,.obj"
+        onChange={handleCharacterFileChange}
+        className="hidden"
+      />
+      <input
+        ref={motionInputRef}
+        type="file"
+        accept=".glb,.gltf,.fbx"
+        multiple
+        onChange={handleMotionFileChange}
+        className="hidden"
+      />
+
+      {/* Dedicated Isolated WebGL Canvas Mount */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+      {/* Minimal Top Bar (no backdrop-blur over WebGL, clean 3-zone layout) */}
+      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-4 px-5 py-3.5 pointer-events-none">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <div className="pointer-events-auto flex items-center gap-3">
+          <span className="font-display text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
+            SHOOTER <span className="text-amber-500">3D</span>
+          </span>
+          {snapshot && (
+            <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap truncate max-w-[200px]">
+              {snapshot.character.name}
+            </span>
+          )}
+        </div>
+
+        {/* Zone 2: Clean Mode Switcher */}
+        {snapshot && (
+          <div className="pointer-events-auto flex items-center gap-1 p-1 bg-[rgba(14,18,26,0.9)] border border-white/10 rounded-xl">
+            <button
+              type="button"
+              onClick={() => managerRef.current?.setMode('studio')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                snapshot.mode === 'studio'
+                  ? 'bg-amber-500 text-[#0c0f14]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              الاستوديو
+            </button>
+            <button
+              type="button"
+              onClick={() => managerRef.current?.setMode('play')}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                snapshot.mode === 'play'
+                  ? 'bg-amber-500 text-[#0c0f14]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Gamepad2 className="w-3.5 h-3.5" />
+              <span>تجربة اللعب</span>
+            </button>
+          </div>
+        )}
+
+        {/* Zone 3: Single Primary Action */}
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.9)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Code2 className="w-3.5 h-3.5 text-amber-400" />
+            <span>تصدير Unity</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Play Mode Center Reticle & Compact Score/Ammo Readout */}
+      {snapshot?.mode === 'play' && (
+        <>
+          <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-10">
+            <Crosshair
+              className={`w-7 h-7 transition-transform duration-75 ${
+                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/75 scale-100'
+              }`}
+            />
+          </div>
+          <div className="fixed top-16 left-5 z-20 pointer-events-none flex flex-col gap-1 text-right bg-[rgba(14,18,26,0.88)] border border-white/10 rounded-xl px-4 py-2.5 tabular-nums">
+            <div className="flex items-baseline justify-between gap-6">
+              <span className="text-[11px] text-slate-400">النقاط</span>
+              <span className="font-display text-lg font-bold text-amber-400">{snapshot.playHud.score}</span>
+            </div>
+            <div className="flex items-baseline justify-between gap-6">
+              <span className="text-[11px] text-slate-400">الذخيرة</span>
+              <span className="font-display text-base font-bold text-white">
+                {snapshot.playHud.reloading ? 'تعبئة...' : `${snapshot.playHud.ammo}/${snapshot.playHud.maxAmmo}`}
+              </span>
+            </div>
+            <div className="flex items-baseline justify-between gap-6">
+              <span className="text-[11px] text-slate-400">الأهداف</span>
+              <span className="text-xs font-semibold text-slate-200">
+                {snapshot.playHud.targetsAlive} / {snapshot.playHud.targetsTotal}
+              </span>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Subtle Toast Notice / Error */}
+      {snapshot && (snapshot.lastError || snapshot.lastNotice) && (
+        <div className="fixed top-16 right-5 z-30 max-w-sm">
+          <div
+            className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs shadow-xl ${
+              snapshot.lastError
+                ? 'bg-[#2a1215] border-red-500/40 text-red-100'
+                : 'bg-[rgba(14,18,26,0.92)] border-white/12 text-slate-200'
+            }`}
+          >
+            {snapshot.lastError ? (
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            )}
+            <div className="leading-relaxed">
+              {snapshot.lastError || snapshot.lastNotice}
+              {!snapshot.lastError && snapshot.character.warnings.length > 0 && (
+                <div className="mt-1 text-[11px] text-amber-300">{snapshot.character.warnings[0]}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => managerRef.current?.clearMessages()}
+              aria-label="إخفاء الرسالة"
+              className="p-0.5 text-slate-400 hover:text-white shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Drag & Drop Overlay */}
+      {isDragging && (
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#0c0f14]/88 border-2 border-dashed border-amber-500 m-4 rounded-2xl pointer-events-none">
+          <Upload className="w-12 h-12 text-amber-400 mb-3" />
+          <p className="text-lg font-bold text-white">أفلت ملف الشخصية أو الحركات هنا</p>
+          <p className="text-xs text-slate-300 mt-1">GLB · GLTF · FBX · OBJ — حفظ كامل للنسب دون تشوه</p>
+        </div>
+      )}
+
+      {/* Non-blocking Loading Banner while processing large 3D character */}
+      {snapshot?.loadingLabel && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[rgba(14,18,26,0.94)] border border-amber-500/40 text-xs font-semibold text-amber-200 shadow-xl whitespace-nowrap">
+          {snapshot.loadingLabel}
+        </div>
+      )}
+
+      {/* Unified Collapsible Bottom Dock */}
+      {snapshot && (
+        <BottomDock
+          snapshot={snapshot}
+          collapsed={dockCollapsed}
+          onToggleCollapsed={() => setDockCollapsed((v) => !v)}
+          onImportCharacter={openCharacterPicker}
+          onImportMotion={openMotionPicker}
+          onLoadSniper={() => void managerRef.current?.loadUserUploadedSniperPack()}
+          onResetDefault={() => managerRef.current?.loadDefaultCharacter()}
+          onSelectClip={(id) => managerRef.current?.selectClip(id)}
+          onRemoveClip={(id) => managerRef.current?.removeClip(id)}
+          onChangeClipSlot={(id, slot) => managerRef.current?.setClipSlot(id, slot)}
+          onTogglePlay={() => managerRef.current?.setPlaying(!snapshot.isPlaying)}
+          onSpeedChange={(s) => managerRef.current?.setPlaybackSpeed(s)}
+          onMotionAmplitudeChange={(v) => managerRef.current?.setMotionAmplitude(v)}
+          onAutoRotateChange={(v) => managerRef.current?.setAutoRotate(v)}
+          onSkeletonChange={(v) => managerRef.current?.setShowSkeleton(v)}
+          onWireframeChange={(v) => managerRef.current?.setShowWireframe(v)}
+          onDoubleSidedChange={(v) => managerRef.current?.setDoubleSided(v)}
+          onGroundSnapChange={(v) => managerRef.current?.setGroundSnap(v)}
+          onFacingChange={(deg) => managerRef.current?.setFacingOffset(deg)}
+          onRetargetModeChange={(m) => managerRef.current?.setRetargetMode(m)}
+          onCameraPreset={(p) => managerRef.current?.setCameraPreset(p)}
+          onZoom={(f) => managerRef.current?.zoomBy(f)}
+          onVfxIntensity={(v) => managerRef.current?.setVfxIntensity(v)}
+          onTriggerShoot={() => managerRef.current?.triggerShoot()}
+          onTriggerMelee={() => managerRef.current?.triggerMelee()}
+          onResetTargets={() => managerRef.current?.resetTargets()}
+          onToggleMute={() => managerRef.current?.toggleMute()}
+        />
+      )}
+
+      {/* Unity Export Pack Modal */}
+      {snapshot && (
+        <UnityExportModal
+          open={exportOpen}
+          onClose={() => setExportOpen(false)}
+          character={snapshot.character}
+          clips={snapshot.clips}
+        />
+      )}
+    </div>
+  );
+}
