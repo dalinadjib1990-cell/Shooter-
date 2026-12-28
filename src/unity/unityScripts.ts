@@ -322,6 +322,117 @@ public static class Shooter3DAnimatorSetup
 3. تم تسجيل **${character.mappedBones.length}** عظمة بشرية متوافقة في ملف \`Shooter3D_BoneMap.json\`.
 `;
 
+  const combatCs = `// DesertWarriorCombat.cs
+// نظام القتال والكومبو لـ محارب الصحراء (Hitboxes + منع التكرار في الضربة الواحدة + Block/Counter)
+using System.Collections.Generic;
+using UnityEngine;
+
+public enum WeaponClass { Unarmed, Firearm, Melee }
+
+public class DesertWarriorCombat : MonoBehaviour
+{
+    public Animator animator;
+    public WeaponClass currentWeapon = WeaponClass.Unarmed;
+    public GameObject rifleObject;
+    public GameObject bladeObject;
+    public Transform hitOrigin;
+    public float meleeRadius = 1.6f;
+    public LayerMask enemyMask;
+
+    private int _comboStep;
+    private float _comboWindowTimer;
+    private float _counterWindowTimer;
+    private bool _hitboxActive;
+    private int _activeDamage;
+    private readonly HashSet<int> _hitTargets = new HashSet<int>();
+
+    private void Update()
+    {
+        if (_comboWindowTimer > 0f)
+        {
+            _comboWindowTimer -= Time.deltaTime;
+            if (_comboWindowTimer <= 0f) _comboStep = 0;
+        }
+        if (_counterWindowTimer > 0f) _counterWindowTimer -= Time.deltaTime;
+
+        if (_hitboxActive && hitOrigin != null)
+        {
+            Collider[] hits = Physics.OverlapSphere(hitOrigin.position, meleeRadius, enemyMask);
+            foreach (var col in hits)
+            {
+                int id = col.gameObject.GetInstanceID();
+                if (_hitTargets.Contains(id)) continue; // منع احتساب الضربة مرتين
+                _hitTargets.Add(id);
+                col.SendMessage("TakeDamage", _activeDamage, SendMessageOptions.DontRequireReceiver);
+            }
+        }
+    }
+
+    public void SwitchWeapon(WeaponClass next)
+    {
+        currentWeapon = next;
+        if (rifleObject != null) rifleObject.SetActive(next == WeaponClass.Firearm);
+        if (bladeObject != null) bladeObject.SetActive(next == WeaponClass.Melee);
+        if (animator != null) animator.SetInteger("WeaponClass", (int)next);
+    }
+
+    public void TriggerCombo()
+    {
+        if (_comboWindowTimer <= 0f) _comboStep = 0;
+        _comboStep = (_comboStep % 4) + 1;
+        _comboWindowTimer = 1.35f;
+        // Combo 1: JabCross | Combo 2: Elbow | Combo 3: Chapa-Giratoria | Finisher: BreakdanceEnding1
+        int dmg = _comboStep == 1 ? 18 : _comboStep == 2 ? 26 : _comboStep == 3 ? 38 : 54;
+        _activeDamage = dmg;
+        if (animator != null) animator.SetInteger("ComboStep", _comboStep);
+        if (animator != null) animator.SetTrigger("ComboAttack");
+    }
+
+    public void SetBlocking(bool blocking)
+    {
+        if (animator != null) animator.SetBool("IsBlocking", blocking);
+        if (blocking) _counterWindowTimer = 1.25f;
+    }
+
+    // استدعاء عبر Animation Events
+    public void AnimEvent_EnableHitbox() { _hitTargets.Clear(); _hitboxActive = true; }
+    public void AnimEvent_DisableHitbox() { _hitboxActive = false; }
+}
+`;
+
+  const mobileInputCs = `// DesertWarriorMobileInput.cs
+// أزرار اللمس الذكية حسب نوع السلاح + ملاحظات الأداء لأندرويد (OpenGL ES 2.0 / 3.0)
+// - استخدم Compression: ASTC أو ETC2 على الخامات، حجم 1024x1024 كحد أقصى للهاتف.
+// - قلّل عدد العظام إلى <= 40 عظمة (Max Bones/Vertex = 4).
+// - فعّل GPU Skinning وحافظ على Meshopt/LOD للشخصية (< 35,000 مثلث).
+using UnityEngine;
+
+public class DesertWarriorMobileInput : MonoBehaviour
+{
+    public DesertWarriorCombat combat;
+    public GameObject unarmedButtonsGroup;
+    public GameObject firearmButtonsGroup;
+    public GameObject meleeButtonsGroup;
+
+    public void RefreshContextButtons()
+    {
+        if (combat == null) return;
+        WeaponClass wc = combat.currentWeapon;
+        if (unarmedButtonsGroup != null) unarmedButtonsGroup.SetActive(wc == WeaponClass.Unarmed);
+        if (firearmButtonsGroup != null) firearmButtonsGroup.SetActive(wc == WeaponClass.Firearm);
+        if (meleeButtonsGroup != null) meleeButtonsGroup.SetActive(wc == WeaponClass.Melee);
+    }
+
+    public void OnSwitchWeaponPressed()
+    {
+        if (combat == null) return;
+        WeaponClass next = (WeaponClass)(((int)combat.currentWeapon + 1) % 3);
+        combat.SwitchWeapon(next);
+        RefreshContextButtons();
+    }
+}
+`;
+
   return [
     {
       id: 'player_controller',
@@ -329,6 +440,20 @@ public static class Shooter3DAnimatorSetup
       label: 'تحكم اللاعب',
       language: 'csharp',
       code: playerControllerCs,
+    },
+    {
+      id: 'desert_warrior_combat',
+      filename: 'DesertWarriorCombat.cs',
+      label: 'قتال وكومبو محارب الصحراء',
+      language: 'csharp',
+      code: combatCs,
+    },
+    {
+      id: 'desert_warrior_mobile',
+      filename: 'DesertWarriorMobileInput.cs',
+      label: 'أزرار لمس الهاتف',
+      language: 'csharp',
+      code: mobileInputCs,
     },
     {
       id: 'weapon_vfx',

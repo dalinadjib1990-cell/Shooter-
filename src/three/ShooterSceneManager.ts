@@ -6,12 +6,22 @@ import type {
   AppMode,
   CameraPreset,
   CharacterInfo,
+  CharacterPresetId,
   ClipItem,
   PlayHudState,
   PoseReport,
   RetargetMode,
   SceneSnapshot,
+  WarriorAnimManifestEntry,
+  WeaponClass,
 } from '../types';
+import {
+  createDesertWarriorProceduralFallbacks,
+  loadDesertWarriorAnimClip,
+  loadDesertWarriorCharacter,
+  loadDesertWarriorManifest,
+} from './desertWarriorLoader';
+import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarriorWeapons';
 import { ShooterAudio } from './audio';
 import {
   resetRigToRestPose,
@@ -41,10 +51,11 @@ import { ShooterVFXSystem } from './vfxSystem';
 
 interface StoredClipRecord {
   item: ClipItem;
-  rawSourceClip: THREE.AnimationClip;
+  rawSourceClip: THREE.AnimationClip | null;
   sourceRig: RigSnapshot | null;
   sourceObject?: THREE.Object3D | null;
-  activeClip: THREE.AnimationClip;
+  activeClip: THREE.AnimationClip | null;
+  manifestEntry?: WarriorAnimManifestEntry;
 }
 
 interface TargetDrone {
@@ -107,8 +118,13 @@ export class ShooterSceneManager {
   private charWrapper: THREE.Group | null = null;
   private charModel: THREE.Group | null = null;
   private charRig: RigSnapshot | null = null;
+  private activePreset: CharacterPresetId = 'desert_warrior';
+  private weaponClass: WeaponClass = 'unarmed';
+  private weaponRig: AttachedWeaponRig | null = null;
+  private restHipsPosition = new THREE.Vector3(0, 12.8, 0);
+  private animManifest: WarriorAnimManifestEntry[] = [];
   private charInfo: CharacterInfo = {
-    name: 'Hitem3d_sniper',
+    name: 'محارب الصحراء (Black Sentinel)',
     source: 'uploaded',
     format: 'GLB',
     meshCount: 0,
@@ -151,13 +167,14 @@ export class ShooterSceneManager {
   private loadingLabel: string | null = null;
   private lastError: string | null = null;
   private lastNotice: string | null = null;
+  private touchControlsEnabled = true;
 
   // Smooth camera transitions
   private transitionActive = false;
   private readonly transitionPos = new THREE.Vector3();
   private readonly transitionTarget = new THREE.Vector3();
 
-  // Play mode physics & combat
+  // Play mode physics, combat state machine & virtual touch inputs
   private readonly keys = new Set<string>();
   private readonly playerPos = new THREE.Vector3(0, 0, 0);
   private readonly playerVel = new THREE.Vector3();
@@ -179,6 +196,32 @@ export class ShooterSceneManager {
   private hudSyncTimer = 0;
   private disposed = false;
 
+  // Virtual touch controls state
+  private virtualMoveX = 0;
+  private virtualMoveY = 0;
+  private virtualSprint = false;
+  private virtualCrouch = false;
+  private virtualCrawl = false;
+  private virtualAim = false;
+  private virtualBlock = false;
+  private virtualFireHold = false;
+
+  // Combat combo & hitbox tracking (prevents duplicate hits inside one swing)
+  private comboStep = 0;
+  private comboWindowTimer = 0;
+  private counterWindowTimer = 0;
+  private isDeadState = false;
+  private activeStrike: {
+    id: string;
+    damage: number;
+    hitStart: number;
+    hitEnd: number;
+    range: number;
+    hitIds: Set<number>;
+    duration: number;
+    elapsed: number;
+  } | null = null;
+
   private playHud: PlayHudState = {
     health: 100,
     maxHealth: 100,
@@ -192,6 +235,16 @@ export class ShooterSceneManager {
     hitFlash: false,
     speedRatio: 0,
     soundMuted: false,
+    weaponClass: 'unarmed',
+    comboStep: 0,
+    isAiming: false,
+    isBlocking: false,
+    isCrouching: false,
+    isCrawling: false,
+    isSprinting: false,
+    counterReady: false,
+    lastDamageDealt: 0,
+    stateName: 'idle',
   };
 
   constructor(container: HTMLElement, onStateChange: (snapshot: SceneSnapshot) => void) {
@@ -360,12 +413,12 @@ export class ShooterSceneManager {
 
     // Start frame-paced render loop
     this.pacer = createFramePacer(this.renderer.getContext(), this.isSoftwareGl);
-    this.loadingLabel = 'جاري تحميل شخصيتك (Hitem3d القناص)...';
+    this.loadingLabel = 'جاري تحميل محارب الصحراء (Black Sentinel + PBR)...';
     this.emitState();
     this.pacer.schedule(this.tick);
 
-    // Load user's fast optimized sniper character (1.1 MB, 40k tris) + Walk With Rifle.fbx directly!
-    void this.loadUserUploadedSniperPack();
+    // Boot directly into the textured, 34-bone Mixamo-rigged Desert Warrior!
+    void this.loadDesertWarriorPack();
   }
 
   private buildArena(): void {
@@ -525,6 +578,10 @@ export class ShooterSceneManager {
   }
 
   private clearActiveCharacter(): void {
+    if (this.weaponRig) {
+      this.weaponRig.dispose();
+      this.weaponRig = null;
+    }
     if (this.skeletonHelper) {
       this.scene.remove(this.skeletonHelper);
       this.skeletonHelper.dispose();
@@ -548,6 +605,167 @@ export class ShooterSceneManager {
     }
     this.clipRecords = [];
     this.activeClipId = null;
+    this.activeStrike = null;
+    this.isDeadState = false;
+  }
+
+  public async loadDesertWarriorPack(): Promise<void> {
+    this.loadingLabel = 'جاري تحميل محارب الصحراء والخامات الواقعية (1.8 MB)...';
+    this.lastError = null;
+    this.lastNotice = null;
+    this.emitState();
+
+    try {
+      const [loaded, manifest] = await Promise.all([
+        loadDesertWarriorCharacter(this.doubleSided, this.maxAnisotropy, 1.82),
+        loadDesertWarriorManifest(),
+      ]);
+
+      if (this.disposed) {
+        disposeObject3D(loaded.wrapper);
+        return;
+      }
+
+      this.clearActiveCharacter();
+      this.activePreset = 'desert_warrior';
+      this.charWrapper = loaded.wrapper;
+      this.charModel = loaded.model;
+      this.charRig = loaded.rig;
+      this.charInfo = loaded.info;
+      this.restHipsPosition.copy(loaded.restHipsPosition);
+      this.animManifest = manifest;
+      this.poseReport = null;
+      this.poseData = null;
+      this.autoRigged = false;
+      this.facingOffsetDeg = 0;
+
+      // Attach procedural tactical Rifle & Combat Blade to RightHand bone
+      if (loaded.rightHandBone) {
+        this.weaponRig = attachDesertWarriorWeapons(loaded.rightHandBone);
+        this.weaponRig.setWeaponClass(this.weaponClass);
+        this.muzzlePoint = this.weaponRig.muzzlePoint;
+      }
+
+      this.scene.add(this.charWrapper);
+      this.mixer = new THREE.AnimationMixer(this.charModel);
+
+      // Register procedural fallbacks for missing uploaded FBX clips (Idle, Sprint, Crawl, Reload)
+      const fallbacks = createDesertWarriorProceduralFallbacks(loaded.rig, this.restHipsPosition);
+      const fallbackRecords: StoredClipRecord[] = fallbacks.map((fb) => ({
+        item: {
+          id: fb.id,
+          name: fb.name,
+          slot: fb.slot,
+          source: 'builtin',
+          duration: Number(fb.clip.duration.toFixed(2)),
+          category: 'movement',
+          weaponClass: 'any',
+          combatOk: true,
+          loaded: true,
+          note: fb.note,
+          matchedBones: loaded.rig.allBoneNames.length,
+          totalTracks: fb.clip.tracks.length,
+        },
+        rawSourceClip: fb.clip,
+        sourceRig: loaded.rig,
+        activeClip: fb.clip,
+      }));
+
+      // Register all 33 real extracted Mixamo animations as lightweight lazy-loaded records!
+      const libraryRecords: StoredClipRecord[] = manifest.map((entry) => ({
+        item: {
+          id: entry.id,
+          name: entry.ar,
+          slot: entry.slot,
+          source: 'library',
+          duration: entry.duration,
+          fileName: entry.file,
+          category: entry.category,
+          weaponClass: entry.weaponClass,
+          combatOk: entry.combatOk,
+          comboRole: entry.comboRole,
+          damage: entry.damage,
+          hitStart: entry.hitStart,
+          hitEnd: entry.hitEnd,
+          lazyUrl: entry.url,
+          loaded: false,
+          jsonSizeKB: entry.jsonSizeKB,
+          rawSizeKB: entry.rawSizeKB,
+          note: entry.note,
+          totalTracks: entry.trackCount,
+          matchedBones: loaded.rig.allBoneNames.length,
+        },
+        rawSourceClip: null,
+        sourceRig: loaded.rig,
+        activeClip: null,
+        manifestEntry: entry,
+      }));
+
+      this.clipRecords = [...fallbackRecords, ...libraryRecords];
+
+      // Preload 5 tiny core animations (~280 KB total!) so first combat feels instantaneous
+      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'rifle_fire', 'jump'];
+      await Promise.all(
+        coreIds.map(async (id) => {
+          const rec = this.clipRecords.find((r) => r.item.id === id);
+          if (rec && rec.manifestEntry) {
+            await this.ensureClipLoaded(rec);
+          }
+        }),
+      );
+
+      this.rebuildSkeletonHelper();
+      this.applyWireframe(this.showWireframe);
+      this.applyFacingAndGround();
+
+      // Start with the crisp Capoeira / Jab Cross or Idle guard showcase
+      this.selectClip('proc_idle', 0.15);
+      this.setCameraPreset('iso');
+
+      this.loadingLabel = null;
+      this.lastNotice = `تم تجهيز محارب الصحراء بنجاح (100% تطابق UV، 34 عظمة Mixamo، و${manifest.length} حركة حقيقية جاهزة للتحميل الفوري).`;
+      this.emitState();
+    } catch (err) {
+      this.loadingLabel = null;
+      this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل محارب الصحراء.';
+      // Graceful fallback to sniper pack
+      await this.loadUserUploadedSniperPack();
+    }
+  }
+
+  private async ensureClipLoaded(rec: StoredClipRecord): Promise<THREE.AnimationClip | null> {
+    if (rec.activeClip) return rec.activeClip;
+    if (!rec.manifestEntry || !this.charRig) return null;
+
+    try {
+      const preserveY =
+        rec.manifestEntry.id === 'jump' ||
+        rec.manifestEntry.id === 'jump_down' ||
+        rec.manifestEntry.id === 'crouch_idle' ||
+        rec.manifestEntry.id === 'walk_crouch_right' ||
+        rec.manifestEntry.id === 'pistol_kneel' ||
+        rec.manifestEntry.id === 'breakdance_finisher' ||
+        rec.manifestEntry.id === 'breakdance_freeze' ||
+        rec.manifestEntry.id === 'death_front' ||
+        rec.manifestEntry.id === 'death_right' ||
+        rec.manifestEntry.id === 'dying';
+
+      const clip = await loadDesertWarriorAnimClip(
+        rec.manifestEntry,
+        this.charRig,
+        this.restHipsPosition,
+        preserveY,
+      );
+      rec.activeClip = clip;
+      rec.rawSourceClip = clip;
+      rec.item.loaded = true;
+      rec.item.matchedBones = clip.tracks.length;
+      return clip;
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل الحركة.';
+      this.emitState();
+      return null;
+    }
   }
 
   public async loadUserUploadedSniperPack(): Promise<void> {
@@ -573,6 +791,7 @@ export class ShooterSceneManager {
       this.emitState();
 
       this.clearActiveCharacter();
+      this.activePreset = 'sniper';
       this.charWrapper = loaded.wrapper;
       this.charModel = loaded.model;
       this.charRig = loaded.rig;
@@ -677,6 +896,7 @@ export class ShooterSceneManager {
 
   public loadDefaultCharacter(): void {
     this.clearActiveCharacter();
+    this.activePreset = 'default';
     this.lastError = null;
     this.poseReport = null;
     this.poseData = null;
@@ -796,6 +1016,7 @@ export class ShooterSceneManager {
       // Automatically retarget previously uploaded external animations to the newly loaded body!
       if (loaded.rig.allBoneNames.length > 0 && previousUploadedMotions.length > 0) {
         previousUploadedMotions.forEach((prev) => {
+          if (!prev.rawSourceClip) return;
           if (this.poseData && prev.sourceObject && prev.sourceRig) {
             const ret = retargetWalkCycleToPoseRig(
               prev.rawSourceClip,
@@ -1002,42 +1223,76 @@ export class ShooterSceneManager {
     const rec = this.clipRecords.find((r) => r.item.id === clipId);
     if (!rec) return;
 
+    if (!rec.activeClip && rec.manifestEntry) {
+      this.activeClipId = clipId;
+      this.emitState();
+      void this.ensureClipLoaded(rec).then((loadedClip) => {
+        if (loadedClip && !this.disposed && this.activeClipId === clipId) {
+          this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed);
+          this.emitState();
+        }
+      });
+      return;
+    }
+
+    this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed);
+    this.emitState();
+  }
+
+  private playLoadedRecord(
+    rec: StoredClipRecord,
+    fadeDuration: number,
+    loopOnce: boolean,
+    timeScale: number,
+  ): boolean {
+    if (!this.mixer || !rec.activeClip) return false;
     const nextAction = this.mixer.clipAction(rec.activeClip);
     nextAction.reset();
-    nextAction.setEffectiveTimeScale(this.playbackSpeed);
+    nextAction.setEffectiveTimeScale(timeScale);
     nextAction.setEffectiveWeight(1);
-    nextAction.loop = THREE.LoopRepeat;
-    nextAction.clampWhenFinished = false;
+    nextAction.loop = loopOnce ? THREE.LoopOnce : THREE.LoopRepeat;
+    nextAction.clampWhenFinished = loopOnce;
 
     if (this.currentAction && this.currentAction !== nextAction) {
       this.currentAction.crossFadeTo(nextAction, fadeDuration, false);
     }
     nextAction.play();
     this.currentAction = nextAction;
-    this.activeClipId = clipId;
-    this.emitState();
+    this.activeClipId = rec.item.id;
+    return true;
+  }
+
+  private playClipById(clipId: string, fade = 0.14, loopOnce = true, timeScale = 1.0): boolean {
+    const rec = this.clipRecords.find((r) => r.item.id === clipId);
+    if (!rec) return false;
+    if (!rec.activeClip && rec.manifestEntry) {
+      void this.ensureClipLoaded(rec).then((loaded) => {
+        if (loaded && !this.disposed && this.activeClipId === clipId) {
+          this.playLoadedRecord(rec, fade, loopOnce, timeScale);
+        }
+      });
+      this.activeClipId = clipId;
+      return true;
+    }
+    if (this.activeClipId === clipId && !loopOnce) return true;
+    return this.playLoadedRecord(rec, fade, loopOnce, timeScale);
   }
 
   private playSlotAction(slot: AnimationSlot, fade = 0.16, loopOnce = false): boolean {
     if (!this.mixer) return false;
-    const rec = this.clipRecords.find((r) => r.item.slot === slot);
-    if (!rec) return false;
+    // Prefer combat-safe clips matching the slot
+    const rec =
+      this.clipRecords.find((r) => r.item.slot === slot && r.activeClip && r.item.combatOk !== false) ??
+      this.clipRecords.find((r) => r.item.slot === slot && r.activeClip);
+    if (!rec || !rec.activeClip) return false;
     if (this.activeClipId === rec.item.id && !loopOnce) return true;
 
-    const nextAction = this.mixer.clipAction(rec.activeClip);
-    nextAction.reset();
-    nextAction.setEffectiveTimeScale(this.mode === 'play' ? 1.0 : this.playbackSpeed);
-    nextAction.setEffectiveWeight(1);
-    nextAction.loop = loopOnce ? THREE.LoopOnce : THREE.LoopRepeat;
-    nextAction.clampWhenFinished = loopOnce;
-
-    if (this.currentAction && this.currentAction !== nextAction) {
-      this.currentAction.crossFadeTo(nextAction, fade, false);
-    }
-    nextAction.play();
-    this.currentAction = nextAction;
-    this.activeClipId = rec.item.id;
-    return true;
+    return this.playLoadedRecord(
+      rec,
+      fade,
+      loopOnce,
+      this.mode === 'play' ? 1.0 : this.playbackSpeed,
+    );
   }
 
   public setRetargetMode(mode: RetargetMode): void {
@@ -1047,7 +1302,7 @@ export class ShooterSceneManager {
     if (this.charRig) {
       const currentId = this.activeClipId;
       this.clipRecords.forEach((rec) => {
-        if (rec.item.source === 'uploaded') {
+        if (rec.item.source === 'uploaded' && rec.rawSourceClip) {
           const result = retargetAnimationClip(
             rec.rawSourceClip,
             this.charRig!,
@@ -1143,7 +1398,7 @@ export class ShooterSceneManager {
     if (this.autoRigged && this.poseData && this.charRig) {
       const currentId = this.activeClipId;
       this.clipRecords.forEach((rec) => {
-        if (rec.sourceObject && rec.sourceRig) {
+        if (rec.sourceObject && rec.sourceRig && rec.rawSourceClip) {
           const ret = retargetWalkCycleToPoseRig(
             rec.rawSourceClip,
             rec.sourceObject,
@@ -1314,9 +1569,279 @@ export class ShooterSceneManager {
     this.transitionActive = true;
   }
 
+  // --- Weapon Class & Smart Touch Controls API ---
+  public setWeaponClass(cls: WeaponClass): void {
+    if (this.isDeadState) return;
+    this.weaponClass = cls;
+    this.playHud.weaponClass = cls;
+    this.comboStep = 0;
+    this.playHud.comboStep = 0;
+    this.virtualAim = false;
+    this.playHud.isAiming = false;
+
+    if (this.weaponRig) {
+      this.weaponRig.setWeaponClass(cls);
+    }
+
+    if (this.activePreset === 'desert_warrior') {
+      if (cls === 'firearm') {
+        this.playClipById('rifle_equip', 0.14, true, 1.15);
+        this.playHud.activeAction = 'تجهيز البندقية';
+        this.playHud.stateName = 'weapon_equip';
+      } else if (cls === 'melee') {
+        this.playClipById('sword_slash', 0.14, true, 1.0);
+        this.playHud.activeAction = 'سلاح أبيض';
+        this.playHud.stateName = 'melee_ready';
+      } else {
+        this.playClipById('rifle_unequip', 0.18, true, 1.35);
+        this.playHud.activeAction = 'قتال يدوي';
+        this.playHud.stateName = 'unarmed_ready';
+      }
+    }
+    this.actionLockTimer = this.mode === 'play' ? 0.35 : 0;
+    this.emitState();
+  }
+
+  public switchWeaponClass(): void {
+    const order: WeaponClass[] = ['unarmed', 'firearm', 'melee'];
+    const idx = order.indexOf(this.weaponClass);
+    this.setWeaponClass(order[(idx + 1) % order.length]);
+  }
+
+  public setTouchControlsEnabled(enabled: boolean): void {
+    this.touchControlsEnabled = enabled;
+    this.emitState();
+  }
+
+  public setVirtualMove(x: number, y: number): void {
+    this.virtualMoveX = THREE.MathUtils.clamp(x, -1, 1);
+    this.virtualMoveY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  public setVirtualSprint(active: boolean): void {
+    // Guard: cannot sprint while crawling or dead!
+    if (this.isDeadState || this.virtualCrawl) {
+      this.virtualSprint = false;
+      this.playHud.isSprinting = false;
+      this.emitState();
+      return;
+    }
+    this.virtualSprint = active;
+    this.playHud.isSprinting = active;
+    this.emitState();
+  }
+
+  public setVirtualCrouch(active: boolean): void {
+    if (this.isDeadState) return;
+    this.virtualCrouch = active;
+    if (active) {
+      this.virtualCrawl = false;
+      this.virtualSprint = false;
+      this.playHud.isCrawling = false;
+      this.playHud.isSprinting = false;
+    }
+    this.playHud.isCrouching = active;
+    this.emitState();
+  }
+
+  public setVirtualCrawl(active: boolean): void {
+    if (this.isDeadState) return;
+    this.virtualCrawl = active;
+    if (active) {
+      this.virtualCrouch = false;
+      this.virtualSprint = false;
+      this.playHud.isCrouching = false;
+      this.playHud.isSprinting = false;
+    }
+    this.playHud.isCrawling = active;
+    this.emitState();
+  }
+
+  public setVirtualAim(active: boolean): void {
+    if (this.isDeadState || this.weaponClass !== 'firearm') return;
+    this.virtualAim = active;
+    this.playHud.isAiming = active;
+    this.emitState();
+  }
+
+  public setVirtualBlock(active: boolean): void {
+    if (this.isDeadState || this.virtualCrawl) return;
+    this.virtualBlock = active;
+    this.playHud.isBlocking = active;
+    if (active) {
+      this.counterWindowTimer = 1.25;
+      this.playHud.counterReady = true;
+      this.playHud.stateName = 'block';
+      this.playHud.activeAction = 'صد ودفاع';
+      this.playClipById('center_block', 0.1, false, 1.0);
+    }
+    this.emitState();
+  }
+
+  public setVirtualFireHold(active: boolean): void {
+    this.virtualFireHold = active;
+    if (active) this.triggerShoot();
+  }
+
+  public triggerJump(): void {
+    if (this.isDeadState || !this.playerGrounded || this.virtualCrawl) return;
+    this.playerVel.y = 8.4;
+    this.playerGrounded = false;
+    this.playHud.stateName = 'jump';
+    this.playHud.activeAction = 'قفز';
+    this.audio.playJump();
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById('jump', 0.1, true, 1.15);
+    } else {
+      this.playSlotAction('jump', 0.12, true);
+    }
+    this.emitState();
+  }
+
+  public triggerDodge(): void {
+    if (this.isDeadState || this.actionLockTimer > 0.15 || this.virtualCrawl) return;
+    this.actionLockTimer = 0.55;
+    this.playHud.stateName = 'dodge';
+    this.playHud.activeAction = 'تفادي';
+    this.audio.playJump();
+    // Apply lateral evasion burst
+    _right.set(Math.cos(this.camOrbitYaw), 0, -Math.sin(this.camOrbitYaw)).normalize();
+    this.playerVel.x = _right.x * 8.5;
+    this.playerVel.z = _right.z * 8.5;
+    this.playClipById('dodging', 0.08, true, 1.4);
+    this.emitState();
+  }
+
+  private startCombatStrike(
+    clipId: string,
+    labelAr: string,
+    stateName: string,
+    damage: number,
+    hitStart: number,
+    hitEnd: number,
+    duration: number,
+    range: number,
+    timeScale = 1.15,
+  ): void {
+    this.audio.playMelee();
+    this.camShake = Math.max(this.camShake, 0.12 + damage * 0.002);
+    this.playHud.activeAction = labelAr;
+    this.playHud.stateName = stateName;
+    this.actionLockTimer = Math.max(0.28, duration / timeScale * 0.72);
+    this.meleeCooldown = Math.max(0.22, duration / timeScale * 0.45);
+    this.comboWindowTimer = 1.35;
+
+    if (this.charWrapper) {
+      _vecA.copy(this.charWrapper.position);
+      _forward.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)).normalize();
+      if (this.mode === 'studio') {
+        _forward.set(0, 0, 1).applyAxisAngle(_up, THREE.MathUtils.degToRad(this.facingOffsetDeg));
+      }
+      this.vfx.triggerMeleeSlash(_vecA, _forward);
+    }
+
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById(clipId, 0.08, true, timeScale);
+    } else {
+      this.playSlotAction('melee', 0.08, true);
+    }
+
+    // Active hitbox window synced to clip normalized time with duplicate-hit prevention
+    this.activeStrike = {
+      id: `${clipId}_${Date.now()}`,
+      damage,
+      hitStart,
+      hitEnd,
+      range,
+      hitIds: new Set<number>(),
+      duration: duration / timeScale,
+      elapsed: 0,
+    };
+    this.emitState();
+  }
+
+  public triggerPunch(): void {
+    if (this.isDeadState || this.virtualCrawl || this.meleeCooldown > 0) return;
+    if (this.counterWindowTimer > 0) {
+      // Counter Attack bonus strike right after Block!
+      this.counterWindowTimer = 0;
+      this.playHud.counterReady = false;
+      this.startCombatStrike('elbow_punch_alt', 'هجوم مضاد (Counter)', 'counter_attack', 36, 0.22, 0.62, 1.4, 3.8, 1.45);
+      return;
+    }
+    this.startCombatStrike('jab_cross', 'لكمة مزدوجة', 'punch', 20, 0.2, 0.6, 1.3, 3.5, 1.35);
+  }
+
+  public triggerKick(): void {
+    if (this.isDeadState || this.virtualCrawl || this.meleeCooldown > 0) return;
+    this.startCombatStrike('capoeira_kick', 'ركلة كابويرا دوّارة', 'roundhouse_kick', 36, 0.26, 0.68, 2.0, 4.1, 1.35);
+  }
+
+  public triggerCombo(): void {
+    if (this.isDeadState || this.virtualCrawl || this.meleeCooldown > 0) return;
+    if (this.comboWindowTimer <= 0) this.comboStep = 0;
+    this.comboStep = (this.comboStep % 4) + 1;
+    this.playHud.comboStep = this.comboStep;
+
+    if (this.weaponClass === 'melee') {
+      // Melee weapon combo (strictly combat-verified clips only!)
+      if (this.comboStep === 1) {
+        this.startCombatStrike('sword_slash', 'ضربة سيف 1', 'melee_combo_1', 38, 0.25, 0.65, 1.5, 4.2, 1.25);
+      } else if (this.comboStep === 2) {
+        this.startCombatStrike('elbow_punch', 'ضربة سريعة 2', 'melee_combo_2', 32, 0.25, 0.62, 1.4, 3.8, 1.35);
+      } else if (this.comboStep === 3) {
+        this.startCombatStrike('capoeira_kick_alt', 'ركلة دوّارة 3', 'melee_combo_3', 42, 0.28, 0.68, 2.1, 4.2, 1.3);
+      } else {
+        this.startCombatStrike('breakdance_finisher', 'القاضية (Finisher)', 'finisher', 56, 0.24, 0.72, 2.8, 4.8, 1.65);
+      }
+      return;
+    }
+
+    // Unarmed Capoeira + Breakdance combat chain (NO casual dances!)
+    if (this.comboStep === 1) {
+      this.startCombatStrike('jab_cross', 'كومبو 1: لكمة جاب كروس', 'combo_1', 18, 0.22, 0.58, 1.3, 3.5, 1.4);
+    } else if (this.comboStep === 2) {
+      this.startCombatStrike('elbow_punch', 'كومبو 2: ضربة كوع', 'combo_2', 26, 0.25, 0.62, 1.4, 3.6, 1.35);
+    } else if (this.comboStep === 3) {
+      this.startCombatStrike('capoeira_kick', 'كومبو 3: كابويرا دوّارة', 'combo_3', 38, 0.28, 0.68, 2.0, 4.2, 1.35);
+    } else {
+      this.startCombatStrike('breakdance_finisher', 'القاضية: بريك دانس قتالي', 'finisher', 54, 0.24, 0.72, 2.8, 4.9, 1.65);
+    }
+  }
+
+  public triggerHitReaction(): void {
+    if (this.isDeadState) return;
+    this.actionLockTimer = 0.5;
+    this.playHud.stateName = 'hit_reaction';
+    this.playHud.activeAction = 'رد فعل إصابة';
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById('hit_head', 0.06, true, 1.0);
+    }
+    this.emitState();
+  }
+
+  public respawnWarrior(): void {
+    this.isDeadState = false;
+    this.playHud.health = this.playHud.maxHealth;
+    this.playHud.stateName = 'idle';
+    this.playHud.activeAction = 'وقوف';
+    this.actionLockTimer = 0;
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById('proc_idle', 0.2, false, 1.0);
+    }
+    this.emitState();
+  }
+
   // --- Combat & VFX Actions ---
   public triggerShoot(): void {
-    if (this.shootCooldown > 0 || this.reloadTimer > 0) return;
+    if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0) return;
+
+    // Auto-equip firearm if user clicks Shoot in Studio mode
+    if (this.mode === 'studio' && this.weaponClass !== 'firearm' && this.activePreset === 'desert_warrior') {
+      this.weaponClass = 'firearm';
+      this.playHud.weaponClass = 'firearm';
+      this.weaponRig?.setWeaponClass('firearm');
+    }
 
     if (this.mode === 'play') {
       if (this.playHud.ammo <= 0) {
@@ -1324,20 +1849,27 @@ export class ShooterSceneManager {
         return;
       }
       this.playHud.ammo -= 1;
-      this.shootCooldown = 0.14;
-      this.actionLockTimer = 0.24;
-      this.camShake = 0.12;
-      this.playHud.activeAction = 'إطلاق نار';
-      this.playSlotAction('shoot', 0.08, true);
+      this.shootCooldown = this.virtualAim ? 0.11 : 0.14;
+      this.actionLockTimer = 0.22;
+      this.camShake = this.virtualAim ? 0.07 : 0.12;
+      this.playHud.activeAction = this.virtualAim ? 'تصويب وإطلاق' : 'إطلاق نار';
+      this.playHud.stateName = 'weapon_fire';
+      if (this.activePreset === 'desert_warrior') {
+        this.playClipById('rifle_fire', 0.06, true, 1.35);
+      } else {
+        this.playSlotAction('shoot', 0.08, true);
+      }
     } else {
       this.shootCooldown = 0.25;
+      if (this.activePreset === 'desert_warrior') {
+        this.playClipById('rifle_fire', 0.08, true, 1.1);
+      }
     }
 
     this.audio.playShoot();
 
     const origin = this.getMuzzleWorldPos();
     if (this.mode === 'play') {
-      // Aim forward in camera look direction
       _forward.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw)).normalize();
       this.playerYaw = Math.atan2(_forward.x, _forward.z);
     } else if (this.charWrapper) {
@@ -1352,7 +1884,6 @@ export class ShooterSceneManager {
     this.vfx.triggerMuzzleFlash(origin, _forward);
 
     if (this.mode === 'play') {
-      // Raycast hit against living target drones
       this.raycaster.set(origin, _forward);
       this.raycaster.far = 42;
       let hitTarget: TargetDrone | null = null;
@@ -1372,8 +1903,8 @@ export class ShooterSceneManager {
 
       if (hitTarget) {
         this.damageTarget(hitTarget, 1, _vecC.copy(origin).addScaledVector(_forward, minDist));
+        this.playHud.lastDamageDealt = 24;
       } else {
-        // Impact spark on floor/distance
         const impact = _vecC.copy(origin).addScaledVector(_forward, 18);
         impact.y = Math.max(0.08, impact.y);
         this.vfx.spawnImpactSparks(impact, 0xfbbf24, 8);
@@ -1383,44 +1914,21 @@ export class ShooterSceneManager {
   }
 
   public triggerMelee(): void {
-    if (this.meleeCooldown > 0) return;
-    this.meleeCooldown = 0.55;
-    this.actionLockTimer = 0.45;
-    this.audio.playMelee();
-
-    if (this.charWrapper) {
-      _vecA.copy(this.charWrapper.position);
-      _forward.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)).normalize();
-      if (this.mode === 'studio') {
-        _forward.set(0, 0, 1).applyAxisAngle(_up, THREE.MathUtils.degToRad(this.facingOffsetDeg));
-      }
-      this.vfx.triggerMeleeSlash(_vecA, _forward);
-    }
-
-    if (this.mode === 'play') {
-      this.camShake = 0.16;
-      this.playHud.activeAction = 'قتال قريب';
-      this.playSlotAction('melee', 0.08, true);
-
-      for (const target of this.targets) {
-        if (!target.alive) continue;
-        const dist = target.group.position.distanceTo(this.playerPos);
-        if (dist < 3.4) {
-          _vecB.copy(target.group.position);
-          _vecB.y += 1.4;
-          this.damageTarget(target, 2, _vecB);
-        }
-      }
-      this.emitState();
-    }
+    this.triggerCombo();
   }
 
   public triggerReload(): void {
+    // Transition guard: NEVER allow reload mid-jump, mid-death, or unarmed!
+    if (this.isDeadState || !this.playerGrounded || this.weaponClass !== 'firearm') return;
     if (this.reloadTimer > 0 || this.playHud.ammo >= this.playHud.maxAmmo) return;
     this.reloadTimer = 1.05;
     this.playHud.reloading = true;
+    this.playHud.stateName = 'weapon_reload';
     this.playHud.activeAction = 'إعادة تعبئة';
     this.audio.playReload();
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById('proc_reload', 0.1, true, 1.0);
+    }
     this.emitState();
   }
 
@@ -1473,7 +1981,7 @@ export class ShooterSceneManager {
   }
 
   private updatePlayMode(dt: number): void {
-    // Cooldowns
+    // Cooldowns & combo/counter windows
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
@@ -1485,27 +1993,70 @@ export class ShooterSceneManager {
     if (this.actionLockTimer > 0) {
       this.actionLockTimer -= dt;
     }
+    if (this.comboWindowTimer > 0) {
+      this.comboWindowTimer -= dt;
+      if (this.comboWindowTimer <= 0) {
+        this.comboStep = 0;
+        this.playHud.comboStep = 0;
+      }
+    }
+    if (this.counterWindowTimer > 0) {
+      this.counterWindowTimer -= dt;
+      if (this.counterWindowTimer <= 0) {
+        this.playHud.counterReady = false;
+      }
+    }
 
-    // Camera-relative movement input
-    let inputForward = 0;
-    let inputRight = 0;
+    // Continuous hold-to-fire for touch controls
+    if (this.virtualFireHold && this.weaponClass === 'firearm') {
+      this.triggerShoot();
+    }
+
+    // Active hitbox swing window check with duplicate-hit prevention
+    if (this.activeStrike) {
+      this.activeStrike.elapsed += dt;
+      const norm = this.activeStrike.elapsed / Math.max(0.01, this.activeStrike.duration);
+      if (norm >= this.activeStrike.hitStart && norm <= this.activeStrike.hitEnd) {
+        for (let i = 0; i < this.targets.length; i++) {
+          const target = this.targets[i];
+          if (!target.alive || this.activeStrike.hitIds.has(i)) continue;
+          const dist = target.group.position.distanceTo(this.playerPos);
+          if (dist <= this.activeStrike.range) {
+            this.activeStrike.hitIds.add(i);
+            _vecB.copy(target.group.position);
+            _vecB.y += 1.4;
+            const droneHits = Math.max(1, Math.round(this.activeStrike.damage / 18));
+            this.playHud.lastDamageDealt = this.activeStrike.damage;
+            this.damageTarget(target, droneHits, _vecB);
+          }
+        }
+      }
+      if (norm >= 1.0) {
+        this.activeStrike = null;
+      }
+    }
+
+    // Camera-relative movement input (Keyboard + Virtual Analog Joystick)
+    let inputForward = this.virtualMoveY;
+    let inputRight = this.virtualMoveX;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inputRight -= 1;
 
-    const isRunning = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const maxSpeed = isRunning ? 8.2 : 4.6;
+    const isRunning = !this.virtualCrawl && !this.virtualCrouch && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualSprint);
+    const maxSpeed = this.virtualCrawl ? 1.85 : this.virtualCrouch ? 2.75 : isRunning ? 8.2 : 4.6;
 
     _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)).normalize();
     _right.set(Math.cos(this.camOrbitYaw), 0, -Math.sin(this.camOrbitYaw)).normalize();
     _moveDir.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
 
-    const hasInput = _moveDir.lengthSq() > 0.01;
+    const hasInput = !this.isDeadState && !this.virtualBlock && _moveDir.lengthSq() > 0.01;
     if (hasInput) {
+      const mag = Math.min(1, _moveDir.length());
       _moveDir.normalize();
-      const targetVx = _moveDir.x * maxSpeed;
-      const targetVz = _moveDir.z * maxSpeed;
+      const targetVx = _moveDir.x * maxSpeed * mag;
+      const targetVz = _moveDir.z * maxSpeed * mag;
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 11, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 11, dt);
 
@@ -1566,36 +2117,65 @@ export class ShooterSceneManager {
     }
     this.contactShadow.position.set(this.playerPos.x, 0.008, this.playerPos.z);
 
-    // Select locomotion clip when not locked by shoot/melee
+    // State Machine locomotion selection when not locked by attack/reload/block/death
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.playHud.speedRatio = THREE.MathUtils.clamp(horizSpeed / 8.2, 0, 1);
 
-    if (this.actionLockTimer <= 0) {
+    if (!this.isDeadState && !this.virtualBlock && this.actionLockTimer <= 0 && this.reloadTimer <= 0) {
       if (!this.playerGrounded) {
-        this.playSlotAction('jump', 0.12);
+        if (this.activePreset === 'desert_warrior') this.playClipById('jump', 0.12, true, 1.0);
+        else this.playSlotAction('jump', 0.12);
         this.playHud.activeAction = 'قفز';
+        this.playHud.stateName = 'jump';
+      } else if (this.virtualCrawl) {
+        if (this.activePreset === 'desert_warrior') this.playClipById('proc_crawl', 0.2, false, horizSpeed > 0.25 ? 1.15 : 0.05);
+        this.playHud.activeAction = 'زحف';
+        this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
+      } else if (this.virtualCrouch) {
+        if (this.activePreset === 'desert_warrior') {
+          this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
+        } else {
+          this.playSlotAction('idle', 0.18);
+        }
+        this.playHud.activeAction = horizSpeed > 0.3 ? 'تسلل منحنٍ' : 'انحناء';
+        this.playHud.stateName = 'crouch';
       } else if (horizSpeed > 5.4) {
-        this.playSlotAction('run', 0.18);
-        if (this.currentAction && this.autoRigged) {
-          this.currentAction.setEffectiveTimeScale(1.48);
+        if (this.activePreset === 'desert_warrior') {
+          this.playClipById('proc_sprint', 0.16, false, 1.12);
+        } else {
+          this.playSlotAction('run', 0.18);
+          if (this.currentAction && this.autoRigged) {
+            this.currentAction.setEffectiveTimeScale(1.48);
+          }
         }
         this.playHud.activeAction = 'جري';
+        this.playHud.stateName = 'sprint';
       } else if (horizSpeed > 0.45) {
-        this.playSlotAction('walk', 0.18);
-        if (this.currentAction && this.autoRigged) {
-          this.currentAction.setEffectiveTimeScale(1.0);
+        if (this.activePreset === 'desert_warrior') {
+          this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'walk_fwd_left', 0.18, false, 1.0);
+        } else {
+          this.playSlotAction('walk', 0.18);
+          if (this.currentAction && this.autoRigged) {
+            this.currentAction.setEffectiveTimeScale(1.0);
+          }
         }
         this.playHud.activeAction = 'مشي';
+        this.playHud.stateName = 'walk';
       } else {
-        this.playSlotAction('idle', 0.22);
-        this.playHud.activeAction = 'وقوف';
+        if (this.activePreset === 'desert_warrior') {
+          this.playClipById(this.virtualAim ? 'pistol_kneel' : 'proc_idle', 0.22, false, 1.0);
+        } else {
+          this.playSlotAction('idle', 0.22);
+        }
+        this.playHud.activeAction = this.virtualAim ? 'تصويب' : 'وقوف';
+        this.playHud.stateName = this.virtualAim ? 'weapon_aim' : 'idle';
       }
     }
 
-    // Smooth over-the-shoulder third-person chase camera
-    const camDist = 4.6;
-    const camHeight = 2.0 + Math.sin(this.camOrbitPitch) * 2.2;
-    _camGoalTarget.set(this.playerPos.x, this.playerPos.y + 1.38, this.playerPos.z);
+    // Smooth over-the-shoulder third-person chase camera (tighter zoom when aiming!)
+    const camDist = this.virtualAim ? 3.1 : 4.6;
+    const camHeight = (this.virtualAim ? 1.72 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
+    _camGoalTarget.set(this.playerPos.x, this.playerPos.y + (this.virtualCrawl ? 0.72 : this.virtualCrouch ? 1.08 : 1.38), this.playerPos.z);
     _camGoalPos.set(
       this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist,
       Math.max(0.85, this.playerPos.y + camHeight),
@@ -1790,8 +2370,11 @@ export class ShooterSceneManager {
   public getSnapshot(): SceneSnapshot {
     return {
       character: this.charInfo,
+      activePreset: this.activePreset,
+      weaponClass: this.weaponClass,
       poseReport: this.poseReport ? { ...this.poseReport } : null,
       clips: this.clipRecords.map((r) => ({ ...r.item })),
+      animManifest: this.animManifest,
       activeClipId: this.activeClipId,
       isPlaying: this.isPlaying,
       playbackSpeed: this.playbackSpeed,
@@ -1811,6 +2394,7 @@ export class ShooterSceneManager {
       playHud: { ...this.playHud },
       lastError: this.lastError,
       lastNotice: this.lastNotice,
+      touchControlsEnabled: this.touchControlsEnabled,
     };
   }
 

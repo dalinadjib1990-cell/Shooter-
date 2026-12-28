@@ -20,11 +20,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  CATEGORY_LABELS_AR,
   SLOT_LABELS_AR,
+  WEAPON_CLASS_LABELS_AR,
+  type AnimCategory,
   type AnimationSlot,
   type CameraPreset,
   type RetargetMode,
   type SceneSnapshot,
+  type WeaponClass,
 } from '../types';
 
 type DockTab = 'character' | 'animations' | 'play';
@@ -35,8 +39,10 @@ interface BottomDockProps {
   onToggleCollapsed: () => void;
   onImportCharacter: () => void;
   onImportMotion: (slot?: AnimationSlot) => void;
+  onLoadDesertWarrior: () => void;
   onLoadSniper: () => void;
   onResetDefault: () => void;
+  onSelectWeaponClass: (cls: WeaponClass) => void;
   onSelectClip: (id: string) => void;
   onRemoveClip: (id: string) => void;
   onChangeClipSlot: (id: string, slot: AnimationSlot) => void;
@@ -55,8 +61,10 @@ interface BottomDockProps {
   onVfxIntensity: (value: number) => void;
   onTriggerShoot: () => void;
   onTriggerMelee: () => void;
+  onTriggerKick: () => void;
   onResetTargets: () => void;
   onToggleMute: () => void;
+  onToggleTouchControls: () => void;
 }
 
 const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string }> = [
@@ -76,8 +84,10 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onToggleCollapsed,
   onImportCharacter,
   onImportMotion,
+  onLoadDesertWarrior,
   onLoadSniper,
   onResetDefault,
+  onSelectWeaponClass,
   onSelectClip,
   onRemoveClip,
   onChangeClipSlot,
@@ -96,13 +106,20 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onVfxIntensity,
   onTriggerShoot,
   onTriggerMelee,
+  onTriggerKick,
   onResetTargets,
   onToggleMute,
+  onToggleTouchControls,
 }) => {
   const [activeTab, setActiveTab] = useState<DockTab>('animations');
   const [uploadSlot, setUploadSlot] = useState<AnimationSlot>('custom');
+  const [catFilter, setCatFilter] = useState<'all' | AnimCategory>('all');
 
   const currentTab: DockTab = snapshot.mode === 'play' ? 'play' : activeTab;
+  const filteredClips =
+    catFilter === 'all'
+      ? snapshot.clips
+      : snapshot.clips.filter((c) => c.category === catFilter);
 
   return (
     <div
@@ -174,35 +191,50 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           <div className="space-y-3">
             {/* Row 1: Upload / Reset + Integrity Info + Facing */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onLoadDesertWarrior}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    snapshot.activePreset === 'desert_warrior'
+                      ? 'bg-amber-500 text-[#0c0f14]'
+                      : 'bg-white/10 hover:bg-white/18 text-amber-200'
+                  }`}
+                >
+                  محارب الصحراء
+                </button>
+                <button
+                  type="button"
+                  onClick={onLoadSniper}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    snapshot.activePreset === 'sniper'
+                      ? 'bg-amber-500 text-[#0c0f14]'
+                      : 'bg-white/8 hover:bg-white/15 text-slate-200'
+                  }`}
+                >
+                  <Crosshair className="w-3.5 h-3.5" />
+                  <span>القناص</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetDefault}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    snapshot.activePreset === 'default'
+                      ? 'bg-amber-500 text-[#0c0f14]'
+                      : 'bg-white/8 hover:bg-white/15 text-slate-300'
+                  }`}
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>الافتراضي</span>
+                </button>
                 <button
                   type="button"
                   onClick={onImportCharacter}
-                  className="flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0c0f14] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>إدخال شخصية 3D</span>
+                  <span>رفع 3D</span>
                 </button>
-                {!snapshot.character.name.includes('Hitem3d') && (
-                  <button
-                    type="button"
-                    onClick={onLoadSniper}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-white/10 hover:bg-white/18 text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    <span>شخصيتي (القناص)</span>
-                  </button>
-                )}
-                {snapshot.character.source === 'uploaded' && (
-                  <button
-                    type="button"
-                    onClick={onResetDefault}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-white/8 hover:bg-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>الجندي الافتراضي</span>
-                  </button>
-                )}
               </div>
 
               {/* Quiet unboxed metadata (zero pills) */}
@@ -446,14 +478,76 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={onTriggerKick}
+                  title="تجربة ركلة كابويرا"
+                  className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>كابويرا</span>
+                </button>
+                <button
+                  type="button"
                   onClick={onTriggerMelee}
-                  title="تجربة ضربة قتالية"
+                  title="تجربة سلسلة الكومبو القتالي"
                   className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Swords className="w-3.5 h-3.5" />
-                  <span>ضربة</span>
+                  <span>كومبو</span>
                 </button>
               </div>
+            </div>
+
+            {/* Weapon Class & Category Filter Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/6">
+              <div className="flex items-center gap-1 overflow-x-auto studio-scroll">
+                <button
+                  type="button"
+                  onClick={() => setCatFilter('all')}
+                  className={`px-2 py-1 text-[10px] font-semibold rounded whitespace-nowrap shrink-0 cursor-pointer ${
+                    catFilter === 'all' ? 'bg-amber-500 text-[#0c0f14]' : 'bg-white/6 text-slate-300 hover:bg-white/12'
+                  }`}
+                >
+                  الكل ({snapshot.clips.length})
+                </button>
+                {(['movement', 'unarmed', 'combo', 'weapon', 'reaction', 'excluded'] as AnimCategory[]).map((cat) => {
+                  const count = snapshot.clips.filter((c) => c.category === cat).length;
+                  if (count === 0) return null;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCatFilter(cat)}
+                      className={`px-2 py-1 text-[10px] font-semibold rounded whitespace-nowrap shrink-0 cursor-pointer ${
+                        catFilter === cat
+                          ? cat === 'excluded'
+                            ? 'bg-red-500/80 text-white'
+                            : 'bg-amber-500 text-[#0c0f14]'
+                          : 'bg-white/6 text-slate-300 hover:bg-white/12'
+                      }`}
+                    >
+                      {CATEGORY_LABELS_AR[cat]} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {snapshot.activePreset === 'desert_warrior' && (
+                <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5 shrink-0">
+                  {(['unarmed', 'firearm', 'melee'] as WeaponClass[]).map((wc) => (
+                    <button
+                      key={wc}
+                      type="button"
+                      onClick={() => onSelectWeaponClass(wc)}
+                      className={`px-2 py-1 text-[10px] font-semibold rounded transition-colors whitespace-nowrap cursor-pointer ${
+                        snapshot.weaponClass === wc
+                          ? 'bg-amber-500 text-[#0c0f14]'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {WEAPON_CLASS_LABELS_AR[wc]}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Pose Analysis Quiet Strip (when a walking-pose mesh was auto-rigged) */}
@@ -488,20 +582,23 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
             {/* Row 2: Horizontal Scrollable Clip Strip */}
             <div className="flex items-center gap-2 overflow-x-auto studio-scroll pt-2 border-t border-white/8 pb-0.5">
-              {snapshot.clips.length === 0 ? (
+              {filteredClips.length === 0 ? (
                 <p className="text-xs text-slate-400 py-1.5">
-                  لا توجد حركات مرفوعة بعد — اضغط "إضافة حركة" أو اسحب ملفات FBX / GLB مباشرة إلى الشاشة.
+                  لا توجد حركات في هذه الفئة — اختر "الكل" أو ارفع ملفات FBX / GLB مباشرة إلى الشاشة.
                 </p>
               ) : (
-                snapshot.clips.map((clip) => {
+                filteredClips.map((clip) => {
                   const active = snapshot.activeClipId === clip.id;
+                  const isExcluded = clip.combatOk === false;
                   return (
                     <div
                       key={clip.id}
                       className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border shrink-0 transition-colors ${
                         active
                           ? 'bg-amber-500/20 border-amber-500/70 text-white'
-                          : 'bg-white/5 border-white/8 text-slate-300 hover:bg-white/10'
+                          : isExcluded
+                            ? 'bg-red-500/8 border-red-500/25 text-slate-300 hover:bg-red-500/14'
+                            : 'bg-white/5 border-white/8 text-slate-300 hover:bg-white/10'
                       }`}
                     >
                       <button
@@ -509,14 +606,15 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                         onClick={() => onSelectClip(clip.id)}
                         className="text-right cursor-pointer"
                       >
-                        <div className="text-xs font-semibold leading-tight max-w-[130px] truncate">
+                        <div className="text-xs font-semibold leading-tight max-w-[155px] truncate">
                           {clip.name}
                         </div>
                         <div className="text-[10px] text-slate-400 tabular-nums mt-0.5">
-                          {SLOT_LABELS_AR[clip.slot]} · {clip.duration}s
-                          {clip.source === 'uploaded' && clip.matchedBones !== undefined
-                            ? ` · ${clip.matchedBones} عظمة`
-                            : ''}
+                          {clip.comboRole ? `${clip.comboRole} · ` : `${SLOT_LABELS_AR[clip.slot]} · `}
+                          {clip.duration}s
+                          {clip.jsonSizeKB ? ` · ${clip.jsonSizeKB}KB` : ''}
+                          {isExcluded ? ' · مستبعد' : ''}
+                          {clip.source === 'library' && !clip.loaded ? ' · كسول' : ''}
                         </div>
                       </button>
 
@@ -584,6 +682,18 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   className="studio-slider w-20"
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={onToggleTouchControls}
+                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  snapshot.touchControlsEnabled
+                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                    : 'bg-white/8 border-white/10 text-slate-300'
+                }`}
+              >
+                {snapshot.touchControlsEnabled ? 'إخفاء أزرار اللمس' : 'أزرار اللمس'}
+              </button>
 
               <button
                 type="button"

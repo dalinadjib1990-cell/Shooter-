@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Code2, Crosshair, Gamepad2, Upload, X, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Code2, Crosshair, Gamepad2, Upload, X, AlertTriangle, CheckCircle2, Layers } from 'lucide-react';
+import { AssetAuditModal } from './components/AssetAuditModal';
 import { BottomDock } from './components/BottomDock';
+import { MobileTouchControls } from './components/MobileTouchControls';
 import { UnityExportModal } from './components/UnityExportModal';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
 import type { AnimationSlot, SceneSnapshot } from './types';
@@ -15,6 +17,7 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<SceneSnapshot | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
@@ -172,8 +175,20 @@ export default function App() {
           </div>
         )}
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+        {/* Zone 3: Audit Report + Unity Export */}
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {snapshot && snapshot.animManifest.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAuditOpen(true)}
+              aria-label="تقرير الأصول"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">فحص الأصول</span>
+              <span className="sm:hidden">الأصول</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExportOpen(true)}
@@ -214,7 +229,38 @@ export default function App() {
                 {snapshot.playHud.targetsAlive} / {snapshot.playHud.targetsTotal}
               </span>
             </div>
+            <div className="flex items-baseline justify-between gap-6 pt-1 border-t border-white/10">
+              <span className="text-[11px] text-slate-400">الحالة</span>
+              <span className="text-[11px] font-semibold text-sky-300">{snapshot.playHud.activeAction}</span>
+            </div>
+            {snapshot.playHud.lastDamageDealt > 0 && (
+              <div className="flex items-baseline justify-between gap-6">
+                <span className="text-[11px] text-slate-400">آخر ضرر</span>
+                <span className="text-xs font-bold text-amber-300">-{snapshot.playHud.lastDamageDealt}</span>
+              </div>
+            )}
           </div>
+
+          {snapshot.touchControlsEnabled && (
+            <MobileTouchControls
+              hud={snapshot.playHud}
+              weaponClass={snapshot.weaponClass}
+              onMove={(x, y) => managerRef.current?.setVirtualMove(x, y)}
+              onSprint={(a) => managerRef.current?.setVirtualSprint(a)}
+              onCrouch={(a) => managerRef.current?.setVirtualCrouch(a)}
+              onCrawl={(a) => managerRef.current?.setVirtualCrawl(a)}
+              onJump={() => managerRef.current?.triggerJump()}
+              onDodge={() => managerRef.current?.triggerDodge()}
+              onBlock={(a) => managerRef.current?.setVirtualBlock(a)}
+              onPunch={() => managerRef.current?.triggerPunch()}
+              onKick={() => managerRef.current?.triggerKick()}
+              onCombo={() => managerRef.current?.triggerCombo()}
+              onAim={(a) => managerRef.current?.setVirtualAim(a)}
+              onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
+              onReload={() => managerRef.current?.triggerReload()}
+              onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
+            />
+          )}
         </>
       )}
 
@@ -277,8 +323,10 @@ export default function App() {
           onToggleCollapsed={() => setDockCollapsed((v) => !v)}
           onImportCharacter={openCharacterPicker}
           onImportMotion={openMotionPicker}
+          onLoadDesertWarrior={() => void managerRef.current?.loadDesertWarriorPack()}
           onLoadSniper={() => void managerRef.current?.loadUserUploadedSniperPack()}
           onResetDefault={() => managerRef.current?.loadDefaultCharacter()}
+          onSelectWeaponClass={(cls) => managerRef.current?.setWeaponClass(cls)}
           onSelectClip={(id) => managerRef.current?.selectClip(id)}
           onRemoveClip={(id) => managerRef.current?.removeClip(id)}
           onChangeClipSlot={(id, slot) => managerRef.current?.setClipSlot(id, slot)}
@@ -297,8 +345,12 @@ export default function App() {
           onVfxIntensity={(v) => managerRef.current?.setVfxIntensity(v)}
           onTriggerShoot={() => managerRef.current?.triggerShoot()}
           onTriggerMelee={() => managerRef.current?.triggerMelee()}
+          onTriggerKick={() => managerRef.current?.triggerKick()}
           onResetTargets={() => managerRef.current?.resetTargets()}
           onToggleMute={() => managerRef.current?.toggleMute()}
+          onToggleTouchControls={() =>
+            managerRef.current?.setTouchControlsEnabled(!snapshot.touchControlsEnabled)
+          }
         />
       )}
 
@@ -309,6 +361,15 @@ export default function App() {
           onClose={() => setExportOpen(false)}
           character={snapshot.character}
           clips={snapshot.clips}
+        />
+      )}
+
+      {/* Phase 1 Asset Audit Modal */}
+      {snapshot && (
+        <AssetAuditModal
+          open={auditOpen}
+          onClose={() => setAuditOpen(false)}
+          manifest={snapshot.animManifest}
         />
       )}
     </div>
