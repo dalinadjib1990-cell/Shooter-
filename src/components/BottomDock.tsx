@@ -41,7 +41,9 @@ interface BottomDockProps {
   onImportMotion: (slot?: AnimationSlot) => void;
   onLoadDesertWarrior: () => void;
   onLoadSniper: () => void;
-  onResetDefault: () => void;
+  onImportWeapon: (slot: 'firearm' | 'melee') => void;
+  onClearWeapon: (slot: 'firearm' | 'melee') => void;
+  onRotateWeapon: (slot: 'firearm' | 'melee') => void;
   onSelectWeaponClass: (cls: WeaponClass) => void;
   onSelectClip: (id: string) => void;
   onRemoveClip: (id: string) => void;
@@ -61,7 +63,13 @@ interface BottomDockProps {
   onVfxIntensity: (value: number) => void;
   onTriggerShoot: () => void;
   onTriggerMelee: () => void;
+  onTriggerElbow: () => void;
   onTriggerKick: () => void;
+  onTriggerTripleKick: () => void;
+  onTriggerBreakdance: () => void;
+  onTriggerHit: () => void;
+  onTriggerDeath: () => void;
+  onRespawn: () => void;
   onResetTargets: () => void;
   onToggleMute: () => void;
   onToggleTouchControls: () => void;
@@ -86,7 +94,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onImportMotion,
   onLoadDesertWarrior,
   onLoadSniper,
-  onResetDefault,
+  onImportWeapon,
+  onClearWeapon,
+  onRotateWeapon,
   onSelectWeaponClass,
   onSelectClip,
   onRemoveClip,
@@ -106,7 +116,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onVfxIntensity,
   onTriggerShoot,
   onTriggerMelee,
+  onTriggerElbow,
   onTriggerKick,
+  onTriggerTripleKick,
+  onTriggerBreakdance,
+  onTriggerHit,
+  onTriggerDeath,
+  onRespawn,
   onResetTargets,
   onToggleMute,
   onToggleTouchControls,
@@ -213,19 +229,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   }`}
                 >
                   <Crosshair className="w-3.5 h-3.5" />
-                  <span>القناص</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onResetDefault}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    snapshot.activePreset === 'default'
-                      ? 'bg-amber-500 text-[#0c0f14]'
-                      : 'bg-white/8 hover:bg-white/15 text-slate-300'
-                  }`}
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>الافتراضي</span>
+                  <span>القناص (الواجهة)</span>
                 </button>
                 <button
                   type="button"
@@ -233,8 +237,42 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>رفع 3D</span>
+                  <span>رفع شخصية 3D</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onImportWeapon('firearm')}
+                  className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>سلاح ناري</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onImportWeapon('melee')}
+                  className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Swords className="w-3 h-3" />
+                  <span>سلاح أبيض</span>
+                </button>
+                {(snapshot.customWeaponNames.firearm || snapshot.customWeaponNames.melee) && (
+                  <div className="flex items-center gap-1 text-[11px] text-slate-300">
+                    {snapshot.customWeaponNames.firearm && (
+                      <span className="flex items-center gap-1 bg-white/6 px-2 py-1 rounded">
+                        {snapshot.customWeaponNames.firearm}
+                        <button type="button" onClick={() => onRotateWeapon('firearm')} className="text-amber-300 hover:text-amber-200 cursor-pointer" title="تدوير السلاح">↻</button>
+                        <button type="button" onClick={() => onClearWeapon('firearm')} className="text-red-300 hover:text-red-200 cursor-pointer" title="إزالة السلاح">×</button>
+                      </span>
+                    )}
+                    {snapshot.customWeaponNames.melee && (
+                      <span className="flex items-center gap-1 bg-white/6 px-2 py-1 rounded">
+                        {snapshot.customWeaponNames.melee}
+                        <button type="button" onClick={() => onRotateWeapon('melee')} className="text-sky-300 hover:text-sky-200 cursor-pointer" title="تدوير السلاح">↻</button>
+                        <button type="button" onClick={() => onClearWeapon('melee')} className="text-red-300 hover:text-red-200 cursor-pointer" title="إزالة السلاح">×</button>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Quiet unboxed metadata (zero pills) */}
@@ -471,24 +509,48 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   type="button"
                   onClick={onTriggerShoot}
                   title="تجربة وميض الإطلاق"
-                  className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-500/15 hover:bg-amber-500/28 border border-amber-500/40 text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-500/15 hover:bg-amber-500/28 border border-amber-500/40 text-amber-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Crosshair className="w-3.5 h-3.5" />
                   <span>نار</span>
                 </button>
                 <button
                   type="button"
+                  onClick={onTriggerElbow}
+                  title="تجربة ضربة الكوع"
+                  className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-rose-500/15 hover:bg-rose-500/28 border border-rose-400/40 text-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  كوع
+                </button>
+                <button
+                  type="button"
                   onClick={onTriggerKick}
                   title="تجربة ركلة كابويرا"
-                  className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>كابويرا</span>
+                  كابويرا
+                </button>
+                <button
+                  type="button"
+                  onClick={onTriggerTripleKick}
+                  title="تجربة الركلة الثلاثية"
+                  className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-500/18 hover:bg-amber-500/30 border border-amber-400/45 text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  ×3 ركلات
+                </button>
+                <button
+                  type="button"
+                  onClick={onTriggerBreakdance}
+                  title="تجربة بريك دانس القتالي"
+                  className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  بريك دانس
                 </button>
                 <button
                   type="button"
                   onClick={onTriggerMelee}
                   title="تجربة سلسلة الكومبو القتالي"
-                  className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-white/8 hover:bg-white/16 border border-white/12 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Swords className="w-3.5 h-3.5" />
                   <span>كومبو</span>
@@ -651,27 +713,60 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         )}
 
         {currentTab === 'play' && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             {/* Key bindings legend */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
               <span><strong className="text-amber-400 font-mono-code">WASD</strong> حركة</span>
               <span aria-hidden="true" className="text-white/20">·</span>
-              <span><strong className="text-amber-400 font-mono-code">Shift</strong> جري</span>
+              <span><strong className="text-amber-400 font-mono-code">Space</strong> قفز/حاجز</span>
               <span aria-hidden="true" className="text-white/20">·</span>
-              <span><strong className="text-amber-400 font-mono-code">Space</strong> قفز</span>
+              <span><strong className="text-amber-400 font-mono-code">J</strong> لكمات</span>
               <span aria-hidden="true" className="text-white/20">·</span>
-              <span><strong className="text-amber-400 font-mono-code">نقر / F</strong> إطلاق</span>
+              <span><strong className="text-amber-400 font-mono-code">L</strong> كوع</span>
               <span aria-hidden="true" className="text-white/20">·</span>
-              <span><strong className="text-amber-400 font-mono-code">E</strong> قتال</span>
+              <span><strong className="text-amber-400 font-mono-code">K/Shift+K</strong> ركل/ثلاثية</span>
               <span aria-hidden="true" className="text-white/20">·</span>
-              <span><strong className="text-amber-400 font-mono-code">R</strong> تعبئة</span>
+              <span><strong className="text-amber-400 font-mono-code">B</strong> بريك دانس</span>
+              <span aria-hidden="true" className="text-white/20">·</span>
+              <span><strong className="text-amber-400 font-mono-code">E</strong> كومبو</span>
+              <span aria-hidden="true" className="text-white/20">·</span>
+              <span><strong className="text-amber-400 font-mono-code">F/G</strong> نار/مناورة</span>
+              <span aria-hidden="true" className="text-white/20">·</span>
+              <span><strong className="text-amber-400 font-mono-code">Q</strong> سلاح</span>
             </div>
 
-            {/* VFX intensity + Audio + Reset targets */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
+            {/* Quick weapon upload + reaction test + audio */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onImportWeapon(snapshot.weaponClass === 'melee' ? 'melee' : 'firearm')}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-500/18 hover:bg-amber-500/28 border border-amber-500/40 text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                <span>رفع سلاح</span>
+              </button>
+              <button
+                type="button"
+                onClick={onTriggerHit}
+                className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-white/8 hover:bg-white/15 text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                إصابة
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (snapshot.playHud.stateName.startsWith('death') || snapshot.playHud.stateName === 'dying') {
+                    onRespawn();
+                  } else {
+                    onTriggerDeath();
+                  }
+                }}
+                className="px-2 py-1.5 text-[11px] font-semibold rounded-lg bg-red-500/18 hover:bg-red-500/28 text-red-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {snapshot.playHud.stateName.startsWith('death') || snapshot.playHud.stateName === 'dying' ? 'عودة' : 'سقوط'}
+              </button>
+              <div className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span className="text-[11px] text-slate-300 whitespace-nowrap">المؤثرات</span>
                 <input
                   type="range"
                   min={0.4}
@@ -679,7 +774,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   step={0.1}
                   value={snapshot.vfxIntensity}
                   onChange={(e) => onVfxIntensity(parseFloat(e.target.value))}
-                  className="studio-slider w-20"
+                  aria-label="شدة المؤثرات"
+                  className="studio-slider w-16"
                 />
               </div>
 

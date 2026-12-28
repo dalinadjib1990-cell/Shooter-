@@ -12,7 +12,9 @@ export default function App() {
   const managerRef = useRef<ShooterSceneManager | null>(null);
   const charInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
+  const weaponInputRef = useRef<HTMLInputElement | null>(null);
   const pendingMotionSlotRef = useRef<AnimationSlot>('custom');
+  const pendingWeaponSlotRef = useRef<'firearm' | 'melee'>('firearm');
 
   const [snapshot, setSnapshot] = useState<SceneSnapshot | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -59,6 +61,11 @@ export default function App() {
     motionInputRef.current?.click();
   }, []);
 
+  const openWeaponPicker = useCallback((slot: 'firearm' | 'melee') => {
+    pendingWeaponSlotRef.current = slot;
+    weaponInputRef.current?.click();
+  }, []);
+
   const handleCharacterFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file && managerRef.current) {
@@ -71,6 +78,14 @@ export default function App() {
     const files = e.target.files;
     if (files && files.length > 0 && managerRef.current) {
       await managerRef.current.importMotionFiles(files, pendingMotionSlotRef.current);
+    }
+    e.target.value = '';
+  }, []);
+
+  const handleWeaponFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && managerRef.current) {
+      await managerRef.current.importWeaponFile(file, pendingWeaponSlotRef.current);
     }
     e.target.value = '';
   }, []);
@@ -126,6 +141,13 @@ export default function App() {
         accept=".glb,.gltf,.fbx"
         multiple
         onChange={handleMotionFileChange}
+        className="hidden"
+      />
+      <input
+        ref={weaponInputRef}
+        type="file"
+        accept=".glb,.gltf,.fbx,.obj"
+        onChange={handleWeaponFileChange}
         className="hidden"
       />
 
@@ -253,7 +275,11 @@ export default function App() {
               onDodge={() => managerRef.current?.triggerDodge()}
               onBlock={(a) => managerRef.current?.setVirtualBlock(a)}
               onPunch={() => managerRef.current?.triggerPunch()}
+              onElbow={() => managerRef.current?.triggerElbow()}
               onKick={() => managerRef.current?.triggerKick()}
+              onTripleKick={() => managerRef.current?.triggerTripleKick()}
+              onBreakdance={() => managerRef.current?.triggerBreakdance()}
+              onGunplay={() => managerRef.current?.triggerGunplay()}
               onCombo={() => managerRef.current?.triggerCombo()}
               onAim={(a) => managerRef.current?.setVirtualAim(a)}
               onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
@@ -325,7 +351,9 @@ export default function App() {
           onImportMotion={openMotionPicker}
           onLoadDesertWarrior={() => void managerRef.current?.loadDesertWarriorPack()}
           onLoadSniper={() => void managerRef.current?.loadUserUploadedSniperPack()}
-          onResetDefault={() => managerRef.current?.loadDefaultCharacter()}
+          onImportWeapon={openWeaponPicker}
+          onClearWeapon={(slot) => managerRef.current?.clearCustomWeapon(slot)}
+          onRotateWeapon={(slot) => managerRef.current?.rotateCustomWeapon(slot)}
           onSelectWeaponClass={(cls) => managerRef.current?.setWeaponClass(cls)}
           onSelectClip={(id) => managerRef.current?.selectClip(id)}
           onRemoveClip={(id) => managerRef.current?.removeClip(id)}
@@ -345,7 +373,13 @@ export default function App() {
           onVfxIntensity={(v) => managerRef.current?.setVfxIntensity(v)}
           onTriggerShoot={() => managerRef.current?.triggerShoot()}
           onTriggerMelee={() => managerRef.current?.triggerMelee()}
+          onTriggerElbow={() => managerRef.current?.triggerElbow()}
           onTriggerKick={() => managerRef.current?.triggerKick()}
+          onTriggerTripleKick={() => managerRef.current?.triggerTripleKick()}
+          onTriggerBreakdance={() => managerRef.current?.triggerBreakdance()}
+          onTriggerHit={() => managerRef.current?.triggerHitReaction()}
+          onTriggerDeath={() => managerRef.current?.triggerDeathPreview()}
+          onRespawn={() => managerRef.current?.respawnWarrior()}
           onResetTargets={() => managerRef.current?.resetTargets()}
           onToggleMute={() => managerRef.current?.toggleMute()}
           onToggleTouchControls={() =>

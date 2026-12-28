@@ -11,7 +11,7 @@ export type AnimationSlot =
 
 export type WeaponClass = 'unarmed' | 'firearm' | 'melee';
 
-export type CharacterPresetId = 'desert_warrior' | 'sniper' | 'default';
+export type CharacterPresetId = 'desert_warrior' | 'sniper';
 
 export type AnimCategory =
   | 'movement'
@@ -141,6 +141,8 @@ export interface PlayHudState {
   counterReady: boolean;
   lastDamageDealt: number;
   stateName: string;
+  tripleKickActive?: boolean;
+  nearObstacle?: boolean;
 }
 
 export interface PoseReport {
@@ -163,6 +165,7 @@ export interface SceneSnapshot {
   character: CharacterInfo;
   activePreset: CharacterPresetId;
   weaponClass: WeaponClass;
+  customWeaponNames: { firearm: string | null; melee: string | null };
   poseReport: PoseReport | null;
   clips: ClipItem[];
   animManifest: WarriorAnimManifestEntry[];

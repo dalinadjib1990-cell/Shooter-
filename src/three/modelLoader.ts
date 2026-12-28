@@ -287,11 +287,12 @@ export async function loadCharacterFromUrl(
   doubleSided: boolean,
   maxAnisotropy: number,
   targetHeight = 1.82,
+  enableAutoRig = true,
 ): Promise<LoadedCharacterResult> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`تعذّر تحميل الملف ${fileName} (${res.status})`);
   const buffer = await res.arrayBuffer();
-  return buildCharacterFromBuffer(buffer, fileName, doubleSided, maxAnisotropy, targetHeight, true);
+  return buildCharacterFromBuffer(buffer, fileName, doubleSided, maxAnisotropy, targetHeight, enableAutoRig);
 }
 
 async function buildMotionFromBuffer(buffer: ArrayBuffer, fileName: string): Promise<LoadedMotionResult> {
@@ -324,6 +325,20 @@ export async function loadMotionFromUrl(url: string, fileName: string): Promise<
   if (!res.ok) throw new Error(`تعذّر تحميل الحركة ${fileName} (${res.status})`);
   const buffer = await res.arrayBuffer();
   return buildMotionFromBuffer(buffer, fileName);
+}
+
+export async function loadWeaponFile(
+  file: File,
+  doubleSided: boolean,
+  maxAnisotropy: number,
+): Promise<{ object: THREE.Group; name: string }> {
+  const buffer = await file.arrayBuffer();
+  const { object } = await parseRawObjectFromBuffer(buffer, file.name);
+  enhanceMaterials(object, doubleSided, maxAnisotropy);
+  return {
+    object,
+    name: file.name.replace(/\.[^/.]+$/, ''),
+  };
 }
 
 export function disposeObject3D(root: THREE.Object3D): void {

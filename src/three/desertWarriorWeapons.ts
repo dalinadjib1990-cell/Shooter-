@@ -5,13 +5,19 @@ export interface AttachedWeaponRig {
   container: THREE.Group;
   rifle: THREE.Group;
   blade: THREE.Group;
+  customFirearm: THREE.Group;
+  customMelee: THREE.Group;
   muzzlePoint: THREE.Object3D;
+  customWeaponNames: { firearm: string | null; melee: string | null };
   setWeaponClass: (cls: WeaponClass) => void;
+  setCustomWeapon: (cls: 'firearm' | 'melee', obj: THREE.Object3D, name: string) => void;
+  clearCustomWeapon: (cls: 'firearm' | 'melee') => void;
+  rotateCustomWeapon: (cls: 'firearm' | 'melee') => void;
   dispose: () => void;
 }
 
 /**
- * Constructs lightweight tactical 3D weapon props (Assault Rifle + Combat Blade)
+ * Constructs tactical 3D weapon sockets (Assault Rifle + Combat Blade + Custom Upload Slots)
  * calibrated for Mixamo's RightHand local bone space (units scaled cleanly to parent bone).
  */
 export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): AttachedWeaponRig {
@@ -19,9 +25,6 @@ export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): Attac
   container.name = 'DesertWarrior_WeaponAnchor';
 
   // Detect bone scale space (Mixamo FBX bones live in ~cm space so 1 unit ≈ 1 cm)
-  const parentPos = new THREE.Vector3();
-  rightHandBone.getWorldPosition(parentPos);
-  // Check local distance to child finger or fallback heuristic
   const child = rightHandBone.children[0];
   const isCmSpace = child ? child.position.length() > 0.8 : true;
   const s = isCmSpace ? 100 : 1; // scale meters -> bone local space
@@ -156,21 +159,37 @@ export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): Attac
   blade.position.set(-0.01 * s, 0.07 * s, 0.02 * s);
   blade.rotation.set(0, 0, -Math.PI * 0.46);
 
-  container.add(rifle);
-  container.add(blade);
-  rightHandBone.add(container);
+  // --- Custom Uploaded Weapon Sockets (ready for user's future 3D guns/swords!) ---
+  const customFirearm = new THREE.Group();
+  customFirearm.name = 'DW_CustomFirearmSocket';
+  customFirearm.position.copy(rifle.position);
+  customFirearm.rotation.copy(rifle.rotation);
 
-  const setWeaponClass = (cls: WeaponClass): void => {
-    rifle.visible = cls === 'firearm';
-    blade.visible = cls === 'melee';
+  const customMelee = new THREE.Group();
+  customMelee.name = 'DW_CustomMeleeSocket';
+  customMelee.position.copy(blade.position);
+  customMelee.rotation.copy(blade.rotation);
+
+  const customWeaponNames: { firearm: string | null; melee: string | null } = {
+    firearm: null,
+    melee: null,
   };
-  setWeaponClass('unarmed');
 
-  const dispose = (): void => {
-    if (container.parent) container.parent.remove(container);
+  let activeClass: WeaponClass = 'unarmed';
+
+  const syncVisibility = (): void => {
+    const hasCustomFirearm = customFirearm.children.length > 0;
+    const hasCustomMelee = customMelee.children.length > 0;
+    rifle.visible = activeClass === 'firearm' && !hasCustomFirearm;
+    customFirearm.visible = activeClass === 'firearm' && hasCustomFirearm;
+    blade.visible = activeClass === 'melee' && !hasCustomMelee;
+    customMelee.visible = activeClass === 'melee' && hasCustomMelee;
+  };
+
+  const disposeGroupChildren = (grp: THREE.Group): void => {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
-    container.traverse((o) => {
+    grp.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) geos.add(m.geometry);
       if (m.material) {
@@ -180,7 +199,84 @@ export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): Attac
     });
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
+    while (grp.children.length > 0) grp.remove(grp.children[0]);
   };
 
-  return { container, rifle, blade, muzzlePoint, setWeaponClass, dispose };
+  const setCustomWeapon = (cls: 'firearm' | 'melee', obj: THREE.Object3D, name: string): void => {
+    const socket = cls === 'firearm' ? customFirearm : customMelee;
+    disposeGroupChildren(socket);
+
+    // Uniformly normalize uploaded weapon to realistic meters scaled to Mixamo bone space
+    obj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(0.001, size.x, size.y, size.z);
+    const desiredMeters = cls === 'firearm' ? 0.86 : 0.96;
+    const scale = (desiredMeters * s) / maxDim;
+
+    obj.scale.multiplyScalar(scale);
+    obj.position.set(
+      -center.x * scale,
+      -center.y * scale + (cls === 'melee' ? desiredMeters * s * 0.28 : 0),
+      -center.z * scale + (cls === 'firearm' ? desiredMeters * s * 0.22 : 0),
+    );
+    obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+
+    socket.add(obj);
+    customWeaponNames[cls] = name;
+    syncVisibility();
+  };
+
+  const clearCustomWeapon = (cls: 'firearm' | 'melee'): void => {
+    const socket = cls === 'firearm' ? customFirearm : customMelee;
+    disposeGroupChildren(socket);
+    customWeaponNames[cls] = null;
+    syncVisibility();
+  };
+
+  const rotateCustomWeapon = (cls: 'firearm' | 'melee'): void => {
+    const socket = cls === 'firearm' ? customFirearm : customMelee;
+    socket.rotation.y += Math.PI / 2;
+  };
+
+  container.add(rifle);
+  container.add(blade);
+  container.add(customFirearm);
+  container.add(customMelee);
+  rightHandBone.add(container);
+
+  const setWeaponClass = (cls: WeaponClass): void => {
+    activeClass = cls;
+    syncVisibility();
+  };
+  setWeaponClass('unarmed');
+
+  const dispose = (): void => {
+    if (container.parent) container.parent.remove(container);
+    disposeGroupChildren(container);
+  };
+
+  return {
+    container,
+    rifle,
+    blade,
+    customFirearm,
+    customMelee,
+    muzzlePoint,
+    customWeaponNames,
+    setWeaponClass,
+    setCustomWeapon,
+    clearCustomWeapon,
+    rotateCustomWeapon,
+    dispose,
+  };
 }
