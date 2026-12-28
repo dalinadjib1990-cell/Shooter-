@@ -315,6 +315,7 @@ export class ShooterSceneManager {
     this.container = container;
     this.onStateChange = onStateChange;
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.audio.preloadDefaultAssets();
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -708,7 +709,7 @@ export class ShooterSceneManager {
       this.autoRigged = false;
       this.facingOffsetDeg = 0;
 
-      // Attach full 8-weapon tactical arsenal (RightHand active socket + Spine2 diagonal back holster!)
+      // Attach full 7-weapon tactical arsenal (RightHand active socket + Spine2 diagonal back holster!)
       if (loaded.rightHandBone) {
         this.weaponRig = attachDesertWarriorWeapons(
           loaded.rightHandBone,
@@ -778,8 +779,8 @@ export class ShooterSceneManager {
 
       this.clipRecords = [...fallbackRecords, ...libraryRecords];
 
-      // Preload 5 tiny core animations (~280 KB total!) so first combat feels instantaneous
-      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'rifle_fire', 'jump'];
+      // Preload core animations so first combat, armed walking, firing, and drawing feel instantaneous
+      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'jump'];
       await Promise.all(
         coreIds.map(async (id) => {
           const rec = this.clipRecords.find((r) => r.item.id === id);
@@ -796,9 +797,9 @@ export class ShooterSceneManager {
       if (this.mode === 'play' && this.charWrapper) {
         this.charWrapper.position.copy(this.playerPos);
         this.charWrapper.rotation.y = this.playerYaw;
-        this.selectClip('proc_idle', 0.08);
+        this.selectClip(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08);
       } else {
-        this.selectClip('proc_idle', 0.08);
+        this.selectClip(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08);
         this.setCameraPreset('iso');
       }
 
@@ -1650,14 +1651,15 @@ export class ShooterSceneManager {
     this.audio.playEquip(id);
 
     if (this.mode === 'play' && this.activePreset === 'desert_warrior') {
-      // Smooth holster/draw swap: swap parent socket mid-animation as hand crosses back/side!
+      // Smooth holster/draw swap: swap parent socket mid-animation as hand reaches pocket/back!
+      const holsteringToUnarmed = isHolstering && id === 'unarmed';
       this.pendingSwapWeaponId = id;
-      this.weaponSwapTimer = 0.24;
+      this.weaponSwapTimer = 0.2;
       this.playHud.weaponSwitching = true;
-      this.actionLockTimer = 0.44;
-      this.playHud.activeAction = id === 'unarmed' ? 'إعادة السلاح للظهر' : `تبديل: ${spec.shortAr}`;
+      this.actionLockTimer = 0.38;
+      this.playHud.activeAction = id === 'unarmed' ? 'إعادة السلاح للظهر' : `سحب: ${spec.shortAr}`;
       this.playHud.stateName = id === 'unarmed' ? 'weapon_holster' : 'weapon_equip';
-      this.playClipById(isHolstering && id === 'unarmed' ? 'rifle_unequip' : 'rifle_equip', 0.1, true, 1.35);
+      this.playClipById(holsteringToUnarmed ? 'rifle_unequip' : 'rifle_equip', 0.08, true, holsteringToUnarmed ? 3.2 : 2.6);
       this.emitState();
       return;
     }
@@ -1672,7 +1674,7 @@ export class ShooterSceneManager {
 
     if (this.activePreset === 'desert_warrior') {
       if (spec.weaponClass === 'firearm') {
-        this.playClipById('rifle_fire', 0.12, false, 0.9);
+        this.playClipById('proc_armed_idle', 0.14, false, 1.0);
       } else if (spec.weaponClass === 'melee') {
         this.playClipById('sword_slash', 0.12, true, 1.0);
       } else {
@@ -2099,7 +2101,7 @@ export class ShooterSceneManager {
     this.playHud.activeAction = 'وقوف';
     this.actionLockTimer = 0;
     if (this.activePreset === 'desert_warrior') {
-      this.playClipById('proc_idle', 0.15, false, 1.0);
+      this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.15, false, 1.0);
     }
     this.emitState();
   }
@@ -2146,7 +2148,7 @@ export class ShooterSceneManager {
             : this.virtualAim && this.shootAltToggle
               ? 'gunplay'
               : 'rifle_fire';
-        this.playClipById(shootClip, 0.05, true, this.weaponId === 'sniper' || this.weaponId === 'launcher' ? 0.95 : 1.4);
+        this.playClipById(shootClip, 0.05, true, this.weaponId === 'sniper' ? 0.95 : 1.4);
       } else {
         this.playSlotAction('shoot', 0.08, true);
       }
@@ -2267,7 +2269,7 @@ export class ShooterSceneManager {
     this.playHud.reloadProgress = 0;
     this.playHud.stateName = 'weapon_reload';
     this.playHud.activeAction = `تلقيم: ${spec.shortAr}`;
-    this.audio.playReload(this.weaponId);
+    this.audio.playReload(this.weaponId, this.reloadDurationTotal);
     if (this.activePreset === 'desert_warrior') {
       this.playClipById('proc_reload', 0.1, true, 1.25 / this.reloadDurationTotal);
     }
@@ -2603,12 +2605,17 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'walk';
       } else {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.virtualAim ? 'pistol_kneel' : 'proc_idle', 0.22, false, 1.0);
+          const idleClip = this.virtualAim
+            ? 'pistol_kneel'
+            : this.weaponClass === 'firearm'
+              ? 'proc_armed_idle'
+              : 'proc_idle';
+          this.playClipById(idleClip, 0.18, false, 1.0);
         } else {
           this.playSlotAction('idle', 0.22);
         }
-        this.playHud.activeAction = this.virtualAim ? 'تصويب' : 'وقوف';
-        this.playHud.stateName = this.virtualAim ? 'weapon_aim' : 'idle';
+        this.playHud.activeAction = this.virtualAim ? 'تصويب' : this.weaponClass === 'firearm' ? 'استعداد بالسلاح' : 'وقوف';
+        this.playHud.stateName = this.virtualAim ? 'weapon_aim' : this.weaponClass === 'firearm' ? 'armed_idle' : 'idle';
       }
     }
 
@@ -2620,19 +2627,20 @@ export class ShooterSceneManager {
       this.camera.updateProjectionMatrix();
     }
 
-    // Smooth enemy-facing barrel alignment when aiming or firing any firearm!
-    if (this.weaponRig && this.weaponClass === 'firearm' && !this.isDeadState && this.reloadTimer <= 0) {
-      const shouldAlign =
+    // Keep barrel cleanly aligned forward when holding/aiming/firing any firearm!
+    if (this.weaponRig && this.weaponClass === 'firearm' && !this.isDeadState && this.reloadTimer <= 0 && this.weaponSwapTimer <= 0) {
+      const strongAlign =
         this.virtualAim ||
         this.virtualFireHold ||
         this.shootCooldown > 0 ||
         this.playHud.stateName === 'weapon_fire' ||
         this.playHud.stateName === 'gunplay';
-      if (shouldAlign) {
+      const readyAlign = strongAlign || this.playHud.stateName === 'armed_idle';
+      if (readyAlign) {
         _forward
-          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * (strongAlign ? 0.35 : 0.15), -Math.cos(this.camOrbitYaw))
           .normalize();
-        this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
+        this.weaponRig.alignActiveWeaponToward(_forward, strongAlign ? 0.96 : 0.65);
       } else {
         this.weaponRig.alignActiveWeaponToward(_forward, 0);
       }
@@ -2809,10 +2817,8 @@ export class ShooterSceneManager {
       } else if (e.code === 'Digit6') {
         this.selectWeapon('pistol');
       } else if (e.code === 'Digit7') {
-        this.selectWeapon('launcher');
-      } else if (e.code === 'Digit8') {
         this.selectWeapon('knife');
-      } else if (e.code === 'Digit9') {
+      } else if (e.code === 'Digit8') {
         this.selectWeapon('unarmed');
       }
     }

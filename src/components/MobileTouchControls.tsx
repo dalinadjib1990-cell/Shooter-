@@ -212,7 +212,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
 
       {/* RIGHT CLUSTER: Context-Aware Full Combat Controls */}
       <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 max-w-[66vw]">
-        {/* Compact 8-weapon + unarmed switcher strip */}
+        {/* Compact 7-weapon + unarmed switcher strip */}
         <div
           dir="rtl"
           className="flex items-center gap-1 overflow-x-auto max-w-full bg-[rgba(14,18,26,0.9)] border border-white/12 rounded-xl px-1.5 py-1 studio-scroll"

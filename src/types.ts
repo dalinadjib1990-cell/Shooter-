@@ -19,7 +19,6 @@ export type WeaponId =
   | 'shotgun'
   | 'smg'
   | 'pistol'
-  | 'launcher'
   | 'knife';
 
 export type AudioSlot = 'fire' | 'reload' | 'equip' | 'empty' | 'hit';
@@ -52,7 +51,6 @@ export const WEAPON_ORDER: WeaponId[] = [
   'shotgun',
   'smg',
   'pistol',
-  'launcher',
   'knife',
   'unarmed',
 ];
@@ -171,26 +169,6 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     zoomFov: 48,
     shake: 0.04,
     muzzleColor: 0xfde68a,
-  },
-  launcher: {
-    id: 'launcher',
-    ar: 'قاذف صواريخ',
-    shortAr: 'قاذف',
-    weaponClass: 'firearm',
-    canHolsterOnBack: true,
-    glbUrl: '/models/weapons/launcher.glb',
-    desiredLengthMeters: 0.96,
-    maxAmmo: 2,
-    reserveAmmo: 12,
-    fireRate: 1.05,
-    reloadDuration: 2.1,
-    damage: 140,
-    pellets: 1,
-    spread: 0.004,
-    zoomFov: 42,
-    shake: 0.24,
-    splashRadius: 4.5,
-    muzzleColor: 0xff5a1f,
   },
   knife: {
     id: 'knife',

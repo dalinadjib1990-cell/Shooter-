@@ -36,18 +36,18 @@ interface WeaponNormalizeCfg {
 /**
  * Exact raw-GLB-to-canonical mapping derived from Node world-space mesh silhouettes:
  *  - q-guns50-* (assault_rifle, bullpup, sniper, shotgun, smg): barrel = +X, top = +Y => rotY = -PI/2 maps +X -> +Z!
- *  - k-weapon-pistolsilencer & rocketlaunchermodern: barrel = +Z, top = +Y => rotY = 0!
+ *  - k-weapon-pistolsilencer: barrel = +Z, top = +Y => rotY = 0!
  *  - k-weapon-knife-sharp: blade tip = +Y => melee upright!
+ *  - White/unrealistic launcher.glb removed completely.
  */
 const NORMALIZE_CONFIG: Record<Exclude<WeaponId, 'unarmed'>, WeaponNormalizeCfg> = {
-  assault_rifle: { id: 'assault_rifle', rotY: -Math.PI / 2, gripFracZ: 0.40, gripFracY: 0.38, muzzleFracY: 0.72 },
-  bullpup:       { id: 'bullpup',       rotY: -Math.PI / 2, gripFracZ: 0.45, gripFracY: 0.35, muzzleFracY: 0.70 },
-  sniper:        { id: 'sniper',        rotY: -Math.PI / 2, gripFracZ: 0.32, gripFracY: 0.36, muzzleFracY: 0.66 },
-  shotgun:       { id: 'shotgun',       rotY: -Math.PI / 2, gripFracZ: 0.31, gripFracY: 0.42, muzzleFracY: 0.68 },
-  smg:           { id: 'smg',           rotY: -Math.PI / 2, gripFracZ: 0.36, gripFracY: 0.38, muzzleFracY: 0.72 },
-  pistol:        { id: 'pistol',        rotY: 0,            gripFracZ: 0.20, gripFracY: 0.34, muzzleFracY: 0.80 },
-  launcher:      { id: 'launcher',      rotY: 0,            gripFracZ: 0.46, gripFracY: 0.34, muzzleFracY: 0.64 },
-  knife:         { id: 'knife',         rotY: 0,            gripFracZ: 0.50, gripFracY: 0.16, muzzleFracY: 1.0, isMelee: true },
+  assault_rifle: { id: 'assault_rifle', rotY: -Math.PI / 2, gripFracZ: 0.32, gripFracY: 0.44, muzzleFracY: 0.76 },
+  bullpup:       { id: 'bullpup',       rotY: -Math.PI / 2, gripFracZ: 0.46, gripFracY: 0.38, muzzleFracY: 0.84 },
+  sniper:        { id: 'sniper',        rotY: -Math.PI / 2, gripFracZ: 0.30, gripFracY: 0.40, muzzleFracY: 0.74 },
+  shotgun:       { id: 'shotgun',       rotY: -Math.PI / 2, gripFracZ: 0.31, gripFracY: 0.44, muzzleFracY: 0.75 },
+  smg:           { id: 'smg',           rotY: -Math.PI / 2, gripFracZ: 0.39, gripFracY: 0.44, muzzleFracY: 0.80 },
+  pistol:        { id: 'pistol',        rotY: 0,            gripFracZ: 0.22, gripFracY: 0.36, muzzleFracY: 0.86 },
+  knife:         { id: 'knife',         rotY: 0,            gripFracZ: 0.50, gripFracY: 0.18, muzzleFracY: 1.0, isMelee: true },
 };
 
 // Reusable scratch math objects (zero GC churn per frame)
@@ -133,6 +133,24 @@ function normalizeWeaponObject(
       if (m.isMesh) {
         m.castShadow = true;
         m.receiveShadow = true;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => {
+          if (mat && 'roughness' in mat) {
+            const std = mat as THREE.MeshStandardMaterial;
+            std.side = THREE.DoubleSide;
+            if (std.name === 'greyLight') {
+              // Gleaming forged steel blade instead of matte white plastic
+              std.color.setRGB(0.68, 0.72, 0.76);
+              std.metalness = 0.88;
+              std.roughness = 0.24;
+            } else {
+              std.metalness = 0.28;
+              std.roughness = 0.7;
+            }
+            std.envMapIntensity = 1.1;
+            std.needsUpdate = true;
+          }
+        });
       }
     });
     return {
@@ -152,12 +170,23 @@ function normalizeWeaponObject(
     if (m.isMesh) {
       m.castShadow = true;
       m.receiveShadow = true;
-      // Give weapon materials clean metallic contrast if untextured
+      // Polish gunmetal sheen & prevent matte plastic or crushed pure-black silhouettes
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       mats.forEach((mat) => {
         if (mat && 'roughness' in mat) {
           const std = mat as THREE.MeshStandardMaterial;
           std.side = THREE.DoubleSide;
+          const lum = 0.2126 * std.color.r + 0.7152 * std.color.g + 0.0722 * std.color.b;
+          if (cfg.id === 'pistol') {
+            std.color.multiplyScalar(0.62);
+            std.metalness = 0.82;
+            std.roughness = 0.34;
+          } else if (lum < 0.04) {
+            std.color.setRGB(Math.max(std.color.r, 0.05), Math.max(std.color.g, 0.055), Math.max(std.color.b, 0.065));
+            std.metalness = 0.84;
+            std.roughness = 0.36;
+          }
+          std.envMapIntensity = 1.25;
           std.needsUpdate = true;
         }
       });
@@ -275,16 +304,17 @@ export function attachDesertWarriorWeapons(
   const firearmBaseQuat = buildRightHandFirearmQuat();
   const knifeBaseQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, 0.25, -Math.PI * 0.42));
 
-  // Aim pivot holds active firearm so live enemy aiming never distorts the character mesh!
+  // Exact palm grip center derived from desert_warrior.glb inverseBindMatrices:
+  //   Thumb1=(3.21, 6.16, 0.00), Index1=(0.00, 12.83, 0.11) => midpoint=(1.60, 9.50, 0.06) cm
   const firearmHandPivot = new THREE.Group();
   firearmHandPivot.name = 'DW_FirearmHandPivot';
-  firearmHandPivot.position.set(0.01 * s, 0.065 * s, 0.025 * s);
+  firearmHandPivot.position.set(0.0155 * s, 0.098 * s, 0.009 * s);
   firearmHandPivot.quaternion.copy(firearmBaseQuat);
   handContainer.add(firearmHandPivot);
 
   const meleeHandPivot = new THREE.Group();
   meleeHandPivot.name = 'DW_MeleeHandPivot';
-  meleeHandPivot.position.set(0.005 * s, 0.065 * s, 0.02 * s);
+  meleeHandPivot.position.set(0.014 * s, 0.095 * s, 0.009 * s);
   meleeHandPivot.quaternion.copy(knifeBaseQuat);
   handContainer.add(meleeHandPivot);
 
@@ -394,7 +424,7 @@ export function attachDesertWarriorWeapons(
     });
   };
 
-  // Async load all 8 real extracted GLB weapons from /models/weapons/
+  // Async load all 7 realistic extracted GLB weapons from /models/weapons/ (white launcher removed!)
   const loader = new GLTFLoader();
   const loadIds: Array<Exclude<WeaponId, 'unarmed'>> = [
     'assault_rifle',
@@ -403,7 +433,6 @@ export function attachDesertWarriorWeapons(
     'shotgun',
     'smg',
     'pistol',
-    'launcher',
     'knife',
   ];
 

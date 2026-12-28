@@ -386,5 +386,70 @@ export function createDesertWarriorProceduralFallbacks(
     note: 'حركة إجرائية بديلة (لا يوجد ملف FBX لإعادة التعبئة)',
   });
 
+  // 5) Tactical Armed Ready Stance (derived from verified Mixamo rifle_fire.json frame 0!)
+  // Keeps BOTH hands closed on the rifle (right palm on pistol grip, left hand forward supporting handguard)
+  const absQ = (bone: string, times: number[], q: [number, number, number, number]) => {
+    if (!restMap.has(bone)) return null;
+    const vals: number[] = [];
+    for (let i = 0; i < times.length; i++) vals.push(q[0], q[1], q[2], q[3]);
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, vals);
+  };
+  const absQDelta = (
+    bone: string,
+    times: number[],
+    baseQ: [number, number, number, number],
+    eulers: Array<[number, number, number]>,
+  ) => {
+    if (!restMap.has(bone)) return null;
+    const base = new THREE.Quaternion(baseQ[0], baseQ[1], baseQ[2], baseQ[3]);
+    const vals: number[] = [];
+    eulers.forEach(([x, y, z]) => {
+      _euler.set(x, y, z, 'XYZ');
+      _delta.setFromEuler(_euler);
+      _out.copy(base).multiply(_delta);
+      vals.push(_out.x, _out.y, _out.z, _out.w);
+    });
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, vals);
+  };
+
+  const ta = [0, 1.25, 2.5];
+  const armedIdleTracks = [
+    trackHipY(ta, [-0.5, -1.4, -0.5]),
+    // Subtle breathing torso from real rifle_fire.json upper-body hold
+    absQDelta('mixamorigSpine', ta, [0.0217, 0.0001, -0.0025, 0.9998], [[0, 0, 0], [0.022, 0, 0], [0, 0, 0]]),
+    absQDelta('mixamorigSpine1', ta, [0.1427, 0.0005, -0.0066, 0.9897], [[0, 0, 0], [0.028, 0, 0], [0, 0, 0]]),
+    absQDelta('mixamorigSpine2', ta, [0.1428, -0.0001, -0.0065, 0.9897], [[0, 0, 0], [0.02, 0, 0], [0, 0, 0]]),
+    trackQ('mixamorigHead', ta, [[-0.08, 0.02, 0], [-0.1, -0.02, 0], [-0.08, 0.02, 0]]),
+    // Right arm & closed trigger grip from real rifle_fire.json frame 0!
+    absQ('mixamorigRightShoulder', ta, [0.2894, -0.2853, 0.7064, 0.5795]),
+    absQDelta('mixamorigRightArm', ta, [0.4526, -0.1983, -0.4892, 0.7187], [[0, 0, 0], [0.018, 0, 0], [0, 0, 0]]),
+    absQ('mixamorigRightForeArm', ta, [0.0739, 0.0008, -0.7536, 0.6531]),
+    absQ('mixamorigRightHand', ta, [-0.2568, 0.6902, 0.1405, 0.6617]),
+    // Tight closed finger curl around pistol grip
+    absQ('mixamorigRightHandThumb1', ta, [0.3744, -0.0796, 0.0345, 0.9232]),
+    absQ('mixamorigRightHandThumb2', ta, [-0.2076, -0.1889, 0.2828, 0.9172]),
+    absQ('mixamorigRightHandIndex1', ta, [0.0855, 0.0068, 0.0650, 0.9942]),
+    absQ('mixamorigRightHandIndex2', ta, [0.1636, -0.0002, 0.2530, 0.9535]),
+    // Left arm forward supporting handguard
+    absQ('mixamorigLeftShoulder', ta, [0.4003, 0.2235, -0.6471, 0.6091]),
+    absQDelta('mixamorigLeftArm', ta, [0.3700, -0.2393, 0.2304, 0.8676], [[0, 0, 0], [0.018, 0, 0], [0, 0, 0]]),
+    absQ('mixamorigLeftForeArm', ta, [0.0502, -0.0015, 0.5338, 0.8441]),
+    absQ('mixamorigLeftHand', ta, [-0.2174, -0.9338, -0.2042, 0.1977]),
+    absQ('mixamorigLeftHandThumb1', ta, [0.2721, 0.0824, 0.0414, 0.9578]),
+    absQ('mixamorigLeftHandIndex1', ta, [0.1797, -0.0125, -0.2573, 0.9494]),
+    // Grounded tactical stance
+    trackQ('mixamorigLeftUpLeg', ta, [[0.14, 0.08, 0], [0.16, 0.08, 0], [0.14, 0.08, 0]]),
+    trackQ('mixamorigLeftLeg', ta, [[-0.18, 0, 0], [-0.22, 0, 0], [-0.18, 0, 0]]),
+    trackQ('mixamorigRightUpLeg', ta, [[-0.08, -0.06, 0], [-0.06, -0.06, 0], [-0.08, -0.06, 0]]),
+    trackQ('mixamorigRightLeg', ta, [[-0.12, 0, 0], [-0.16, 0, 0], [-0.12, 0, 0]]),
+  ].filter(Boolean) as THREE.KeyframeTrack[];
+  results.push({
+    id: 'proc_armed_idle',
+    name: 'استعداد قتالي بالسلاح (ثابت)',
+    slot: 'idle',
+    clip: new THREE.AnimationClip('proc_armed_idle', 2.5, armedIdleTracks),
+    note: 'وضعية حمل سلاح بكلتا اليدين مستخرجة من حركة rifle_fire الحقيقية لمنع ترك اليد مفتوحة',
+  });
+
   return results;
 }
