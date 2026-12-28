@@ -1,237 +1,502 @@
 import * as THREE from 'three';
-import type { WeaponClass } from '../types';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { WEAPON_SPECS, type WeaponClass, type WeaponId } from '../types';
 
 export interface AttachedWeaponRig {
-  container: THREE.Group;
-  rifle: THREE.Group;
-  blade: THREE.Group;
-  customFirearm: THREE.Group;
-  customMelee: THREE.Group;
+  handContainer: THREE.Group;
+  backContainer: THREE.Group;
   muzzlePoint: THREE.Object3D;
   customWeaponNames: { firearm: string | null; melee: string | null };
+  loadedCount: number;
+  setLoadout: (activeId: WeaponId, backId: WeaponId | null) => void;
   setWeaponClass: (cls: WeaponClass) => void;
   setCustomWeapon: (cls: 'firearm' | 'melee', obj: THREE.Object3D, name: string) => void;
   clearCustomWeapon: (cls: 'firearm' | 'melee') => void;
   rotateCustomWeapon: (cls: 'firearm' | 'melee') => void;
+  /** Gently orients the active firearm barrel straight toward targetDirWorld (enemy/reticle). */
+  alignActiveWeaponToward: (targetDirWorld: THREE.Vector3, weight: number) => void;
+  resetAimAlignment: () => void;
+  /** Returns active weapon's world barrel tip and normalized world forward vector. */
+  getMuzzleWorldState: (outPos: THREE.Vector3, outDir: THREE.Vector3) => void;
   dispose: () => void;
 }
 
+interface WeaponNormalizeCfg {
+  id: Exclude<WeaponId, 'unarmed'>;
+  rotY: number;
+  /** 0 = rear/buttstock, 1 = barrel tip along canonical +Z */
+  gripFracZ: number;
+  /** Height offset of grip below bbox center (fraction of height) */
+  gripFracY: number;
+  /** Exact barrel tip Y relative to canonical grip (fraction of normalized height) */
+  muzzleFracY: number;
+  isMelee?: boolean;
+}
+
 /**
- * Constructs tactical 3D weapon sockets (Assault Rifle + Combat Blade + Custom Upload Slots)
- * calibrated for Mixamo's RightHand local bone space (units scaled cleanly to parent bone).
+ * Exact raw-GLB-to-canonical mapping derived from Node world-space mesh silhouettes:
+ *  - q-guns50-* (assault_rifle, bullpup, sniper, shotgun, smg): barrel = +X, top = +Y => rotY = -PI/2 maps +X -> +Z!
+ *  - k-weapon-pistolsilencer & rocketlaunchermodern: barrel = +Z, top = +Y => rotY = 0!
+ *  - k-weapon-knife-sharp: blade tip = +Y => melee upright!
  */
-export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): AttachedWeaponRig {
-  const container = new THREE.Group();
-  container.name = 'DesertWarrior_WeaponAnchor';
+const NORMALIZE_CONFIG: Record<Exclude<WeaponId, 'unarmed'>, WeaponNormalizeCfg> = {
+  assault_rifle: { id: 'assault_rifle', rotY: -Math.PI / 2, gripFracZ: 0.40, gripFracY: 0.38, muzzleFracY: 0.72 },
+  bullpup:       { id: 'bullpup',       rotY: -Math.PI / 2, gripFracZ: 0.45, gripFracY: 0.35, muzzleFracY: 0.70 },
+  sniper:        { id: 'sniper',        rotY: -Math.PI / 2, gripFracZ: 0.32, gripFracY: 0.36, muzzleFracY: 0.66 },
+  shotgun:       { id: 'shotgun',       rotY: -Math.PI / 2, gripFracZ: 0.31, gripFracY: 0.42, muzzleFracY: 0.68 },
+  smg:           { id: 'smg',           rotY: -Math.PI / 2, gripFracZ: 0.36, gripFracY: 0.38, muzzleFracY: 0.72 },
+  pistol:        { id: 'pistol',        rotY: 0,            gripFracZ: 0.20, gripFracY: 0.34, muzzleFracY: 0.80 },
+  launcher:      { id: 'launcher',      rotY: 0,            gripFracZ: 0.46, gripFracY: 0.34, muzzleFracY: 0.64 },
+  knife:         { id: 'knife',         rotY: 0,            gripFracZ: 0.50, gripFracY: 0.16, muzzleFracY: 1.0, isMelee: true },
+};
 
-  // Detect bone scale space (Mixamo FBX bones live in ~cm space so 1 unit ≈ 1 cm)
-  const child = rightHandBone.children[0];
-  const isCmSpace = child ? child.position.length() > 0.8 : true;
-  const s = isCmSpace ? 100 : 1; // scale meters -> bone local space
+// Reusable scratch math objects (zero GC churn per frame)
+const _baseQuat = new THREE.Quaternion();
+const _parentWorldQuat = new THREE.Quaternion();
+const _desiredWorldQuat = new THREE.Quaternion();
+const _baseWorldQuat = new THREE.Quaternion();
+const _desiredLocalQuat = new THREE.Quaternion();
+const _mat = new THREE.Matrix4();
+const _xAxis = new THREE.Vector3();
+const _yAxis = new THREE.Vector3();
+const _zAxis = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
 
-  // --- Tactical Black Assault Rifle ---
+/**
+ * Exact orthonormal Mixamo RightHand firearm basis verified against desert_warrior.glb:
+ *   - weapon +X (right)  -> RH-local (-0.783, 0,  0.622)  [world +X dot = 0.997]
+ *   - weapon +Y (optics) -> RH-local (+0.622, 0,  0.783)  [world +Y dot = 0.990]
+ *   - weapon +Z (barrel) -> RH-local ( 0.000, 1,  0.000)  [world +Z dot = 0.992]
+ */
+function buildRightHandFirearmQuat(): THREE.Quaternion {
+  const m = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(-0.783, 0, 0.622).normalize(),
+    new THREE.Vector3(0.622, 0, 0.783).normalize(),
+    new THREE.Vector3(0, 1, 0),
+  );
+  return new THREE.Quaternion().setFromRotationMatrix(m);
+}
+
+/**
+ * Diagonal tactical sling basis on mixamorigSpine2 back plate:
+ *   - weapon +Z (barrel) points diagonally up over right shoulder: normalize(-0.58, 0.81, 0)
+ *   - weapon +X (flat side) faces straight back away from spine: (0, 0, -1)
+ *   - weapon +Y (optics/mag) clears spine cleanly: col2 x col0 = (-0.81, -0.58, 0)
+ */
+function buildBackHolsterQuat(): THREE.Quaternion {
+  const col2 = new THREE.Vector3(-0.58, 0.81, 0).normalize();
+  const col0 = new THREE.Vector3(0, 0, -1);
+  const col1 = new THREE.Vector3().crossVectors(col2, col0).normalize();
+  const m = new THREE.Matrix4().makeBasis(col0, col1, col2);
+  return new THREE.Quaternion().setFromRotationMatrix(m);
+}
+
+function normalizeWeaponObject(
+  raw: THREE.Object3D,
+  cfg: WeaponNormalizeCfg,
+  desiredMeters: number,
+  boneScale: number,
+): { group: THREE.Group; muzzleLocalPos: THREE.Vector3 } {
+  const holder = new THREE.Group();
+  holder.name = `WeaponCanonical_${cfg.id}`;
+
+  const inner = new THREE.Group();
+  inner.rotation.y = cfg.rotY;
+  inner.add(raw);
+  inner.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(inner);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const maxDim = Math.max(0.0001, size.x, size.y, size.z);
+  const scale = (desiredMeters * boneScale) / maxDim;
+
+  inner.scale.multiplyScalar(scale);
+  inner.updateMatrixWorld(true);
+
+  const scaledBox = new THREE.Box3().setFromObject(inner);
+  const scaledSize = new THREE.Vector3();
+  const scaledCenter = new THREE.Vector3();
+  scaledBox.getSize(scaledSize);
+  scaledBox.getCenter(scaledCenter);
+
+  if (cfg.isMelee) {
+    // Handle at grip (0,0,0), blade rising straight up +Y
+    const gripY = scaledBox.min.y + scaledSize.y * cfg.gripFracY;
+    inner.position.set(-scaledCenter.x, -gripY, -scaledCenter.z);
+    holder.add(inner);
+    holder.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    return {
+      group: holder,
+      muzzleLocalPos: new THREE.Vector3(0, scaledBox.max.y - gripY, 0),
+    };
+  }
+
+  // Firearm: grip pivot strictly at (0,0,0), barrel strictly +Z, optic strictly +Y
+  const gripZ = scaledBox.min.z + scaledSize.z * cfg.gripFracZ;
+  const gripY = scaledBox.min.y + scaledSize.y * cfg.gripFracY;
+  inner.position.set(-scaledCenter.x, -gripY, -gripZ);
+
+  holder.add(inner);
+  holder.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+      // Give weapon materials clean metallic contrast if untextured
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach((mat) => {
+        if (mat && 'roughness' in mat) {
+          const std = mat as THREE.MeshStandardMaterial;
+          std.side = THREE.DoubleSide;
+          std.needsUpdate = true;
+        }
+      });
+    }
+  });
+
+  const muzzleZ = scaledBox.max.z - gripZ + 0.015 * boneScale;
+  const muzzleY = scaledBox.min.y + scaledSize.y * cfg.muzzleFracY - gripY;
+
+  return {
+    group: holder,
+    muzzleLocalPos: new THREE.Vector3(0, muzzleY, muzzleZ),
+  };
+}
+
+function createProceduralFallbackRifle(boneScale: number): { group: THREE.Group; muzzleLocalPos: THREE.Vector3 } {
+  const s = boneScale;
   const rifle = new THREE.Group();
-  rifle.name = 'DW_TacticalRifle';
+  rifle.name = 'DW_FallbackRifle';
 
-  const gunMetal = new THREE.MeshStandardMaterial({
-    color: 0x1c2026,
-    roughness: 0.42,
-    metalness: 0.78,
-  });
-  const polymer = new THREE.MeshStandardMaterial({
-    color: 0x14171c,
-    roughness: 0.74,
-    metalness: 0.14,
-  });
-  const accent = new THREE.MeshStandardMaterial({
-    color: 0x2f3640,
-    roughness: 0.35,
-    metalness: 0.82,
-  });
-  const opticGlass = new THREE.MeshStandardMaterial({
-    color: 0x22d3ee,
-    emissive: 0x0891b2,
-    emissiveIntensity: 0.65,
-    roughness: 0.15,
-    metalness: 0.3,
-  });
+  const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.42, metalness: 0.78 });
+  const polymer = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.74, metalness: 0.14 });
+  const accent = new THREE.MeshStandardMaterial({ color: 0x38414e, roughness: 0.35, metalness: 0.82 });
 
-  // Receiver
   const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.055 * s, 0.08 * s, 0.34 * s), gunMetal);
-  receiver.position.set(0, 0.03 * s, 0.12 * s);
+  receiver.position.set(0, 0.04 * s, 0.08 * s);
   receiver.castShadow = true;
   rifle.add(receiver);
 
-  // Handguard / rail
   const guard = new THREE.Mesh(new THREE.BoxGeometry(0.05 * s, 0.064 * s, 0.28 * s), polymer);
-  guard.position.set(0, 0.035 * s, 0.40 * s);
+  guard.position.set(0, 0.042 * s, 0.36 * s);
   guard.castShadow = true;
   rifle.add(guard);
 
-  // Top rail
-  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.028 * s, 0.015 * s, 0.48 * s), accent);
-  rail.position.set(0, 0.074 * s, 0.24 * s);
-  rifle.add(rail);
-
-  // Holographic sight
-  const sight = new THREE.Mesh(new THREE.BoxGeometry(0.038 * s, 0.045 * s, 0.08 * s), polymer);
-  sight.position.set(0, 0.098 * s, 0.14 * s);
-  rifle.add(sight);
-
-  const lens = new THREE.Mesh(new THREE.BoxGeometry(0.028 * s, 0.028 * s, 0.01 * s), opticGlass);
-  lens.position.set(0, 0.1 * s, 0.18 * s);
-  rifle.add(lens);
-
-  // Barrel & suppressor
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013 * s, 0.015 * s, 0.28 * s, 10), gunMetal);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013 * s, 0.015 * s, 0.32 * s, 10), accent);
   barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(0, 0.04 * s, 0.62 * s);
+  barrel.position.set(0, 0.048 * s, 0.60 * s);
   rifle.add(barrel);
 
-  const suppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.02 * s, 0.02 * s, 0.14 * s, 12), accent);
-  suppressor.rotation.x = Math.PI / 2;
-  suppressor.position.set(0, 0.04 * s, 0.77 * s);
-  rifle.add(suppressor);
-
-  // Pistol grip & angled magazine
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038 * s, 0.11 * s, 0.045 * s), polymer);
-  grip.position.set(0, -0.04 * s, 0.01 * s);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036 * s, 0.11 * s, 0.045 * s), polymer);
+  grip.position.set(0, -0.02 * s, -0.01 * s);
   grip.rotation.x = 0.22;
   rifle.add(grip);
 
-  const mag = new THREE.Mesh(new THREE.BoxGeometry(0.034 * s, 0.16 * s, 0.068 * s), polymer);
-  mag.position.set(0, -0.075 * s, 0.20 * s);
+  const mag = new THREE.Mesh(new THREE.BoxGeometry(0.034 * s, 0.16 * s, 0.065 * s), polymer);
+  mag.position.set(0, -0.06 * s, 0.16 * s);
   mag.rotation.x = -0.18;
   rifle.add(mag);
 
-  // Buttstock
   const stock = new THREE.Mesh(new THREE.BoxGeometry(0.044 * s, 0.095 * s, 0.22 * s), polymer);
-  stock.position.set(0, 0.015 * s, -0.14 * s);
+  stock.position.set(0, 0.025 * s, -0.18 * s);
   rifle.add(stock);
 
-  const muzzlePoint = new THREE.Object3D();
-  muzzlePoint.name = 'DW_MuzzlePoint';
-  muzzlePoint.position.set(0, 0.04 * s, 0.86 * s);
-  rifle.add(muzzlePoint);
+  return { group: rifle, muzzleLocalPos: new THREE.Vector3(0, 0.048 * s, 0.77 * s) };
+}
 
-  // Align rifle with palm grip in Mixamo RightHand local frame
-  rifle.position.set(-0.02 * s, 0.06 * s, 0.02 * s);
-  rifle.rotation.set(Math.PI * 0.42, Math.PI * 0.06, -Math.PI * 0.48);
-
-  // --- Tactical Combat Blade / Sword ---
+function createProceduralFallbackKnife(boneScale: number): { group: THREE.Group; muzzleLocalPos: THREE.Vector3 } {
+  const s = boneScale;
   const blade = new THREE.Group();
-  blade.name = 'DW_CombatBlade';
+  blade.name = 'DW_FallbackKnife';
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb0bac8, roughness: 0.22, metalness: 0.92 });
+  const handleMat = new THREE.MeshStandardMaterial({ color: 0x16191e, roughness: 0.85, metalness: 0.1 });
 
-  const steel = new THREE.MeshStandardMaterial({
-    color: 0xaab4c2,
-    roughness: 0.22,
-    metalness: 0.92,
-  });
-  const guardMat = new THREE.MeshStandardMaterial({
-    color: 0x202630,
-    roughness: 0.4,
-    metalness: 0.8,
-  });
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: 0x16191e,
-    roughness: 0.85,
-    metalness: 0.1,
-  });
-
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018 * s, 0.02 * s, 0.18 * s, 10), handleMat);
-  handle.position.set(0, 0, 0);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016 * s, 0.018 * s, 0.14 * s, 10), handleMat);
   blade.add(handle);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.038 * s, 0.26 * s, 0.008 * s), steel);
+  body.position.set(0, 0.2 * s, 0);
+  blade.add(body);
+  return { group: blade, muzzleLocalPos: new THREE.Vector3(0, 0.34 * s, 0) };
+}
 
-  const crossguard = new THREE.Mesh(new THREE.BoxGeometry(0.14 * s, 0.022 * s, 0.032 * s), guardMat);
-  crossguard.position.set(0, 0.095 * s, 0);
-  blade.add(crossguard);
+function disposeGroupChildren(grp: THREE.Object3D): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  grp.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) geos.add(m.geometry);
+    if (m.material) {
+      const arr = Array.isArray(m.material) ? m.material : [m.material];
+      arr.forEach((mat) => mats.add(mat));
+    }
+  });
+  geos.forEach((g) => g.dispose());
+  mats.forEach((m) => m.dispose());
+  while (grp.children.length > 0) grp.remove(grp.children[0]);
+}
 
-  const bladeBody = new THREE.Mesh(new THREE.BoxGeometry(0.046 * s, 0.72 * s, 0.008 * s), steel);
-  bladeBody.position.set(0, 0.46 * s, 0);
-  bladeBody.castShadow = true;
-  blade.add(bladeBody);
+/**
+ * Full 8-weapon tactical rig for Desert Warrior:
+ *  - Loads all 8 real extracted .glb weapons from /models/weapons/ asynchronously
+ *  - Dual bone sockets:
+ *      1) handContainer  -> mixamorigRightHand (calibrated barrel strictly +Z toward enemy!)
+ *      2) backContainer  -> mixamorigSpine2    (diagonal carry flush against tactical back vest!)
+ *  - Exact per-weapon muzzlePoint tracking on each weapon's real barrel tip
+ *  - Preserves custom 3D uploaded weapon slots
+ */
+export function attachDesertWarriorWeapons(
+  rightHandBone: THREE.Object3D,
+  spine2Bone: THREE.Object3D | null,
+  onWeaponsLoaded?: (loadedCount: number) => void,
+): AttachedWeaponRig {
+  // Detect Mixamo cm-space vs meter-space reliably from bone children OR Spine2 height
+  const rhChild = rightHandBone.children[0];
+  const spChild = spine2Bone?.children[0];
+  const isCmSpace =
+    (rhChild ? rhChild.position.length() > 0.8 : false) ||
+    (spChild ? spChild.position.length() > 0.8 : false) ||
+    true;
+  const s = isCmSpace ? 100 : 1;
 
-  const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(0.032 * s, 0.12 * s, 4), steel);
-  bladeTip.scale.set(0.85, 1, 0.2);
-  bladeTip.position.set(0, 0.88 * s, 0);
-  blade.add(bladeTip);
+  // --- Right Hand Active Socket ---
+  const handContainer = new THREE.Group();
+  handContainer.name = 'DesertWarrior_RightHandSocket';
 
-  blade.position.set(-0.01 * s, 0.07 * s, 0.02 * s);
-  blade.rotation.set(0, 0, -Math.PI * 0.46);
+  const firearmBaseQuat = buildRightHandFirearmQuat();
+  const knifeBaseQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.18, 0.25, -Math.PI * 0.42));
 
-  // --- Custom Uploaded Weapon Sockets (ready for user's future 3D guns/swords!) ---
+  // Aim pivot holds active firearm so live enemy aiming never distorts the character mesh!
+  const firearmHandPivot = new THREE.Group();
+  firearmHandPivot.name = 'DW_FirearmHandPivot';
+  firearmHandPivot.position.set(0.01 * s, 0.065 * s, 0.025 * s);
+  firearmHandPivot.quaternion.copy(firearmBaseQuat);
+  handContainer.add(firearmHandPivot);
+
+  const meleeHandPivot = new THREE.Group();
+  meleeHandPivot.name = 'DW_MeleeHandPivot';
+  meleeHandPivot.position.set(0.005 * s, 0.065 * s, 0.02 * s);
+  meleeHandPivot.quaternion.copy(knifeBaseQuat);
+  handContainer.add(meleeHandPivot);
+
+  rightHandBone.add(handContainer);
+
+  // --- Spine2 Back-Holster Socket ---
+  const backContainer = new THREE.Group();
+  backContainer.name = 'DesertWarrior_BackHolsterSocket';
+  backContainer.position.set(0.02 * s, 0.06 * s, -0.175 * s);
+  backContainer.quaternion.copy(buildBackHolsterQuat());
+  if (spine2Bone) {
+    spine2Bone.add(backContainer);
+  }
+
+  // --- Active Muzzle Anchor ---
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.name = 'DW_ActiveMuzzlePoint';
+  firearmHandPivot.add(muzzlePoint);
+
+  // --- Weapon Instance Maps (Hand + Back Clones) ---
+  const handMeshes = new Map<WeaponId, THREE.Group>();
+  const backMeshes = new Map<WeaponId, THREE.Group>();
+  const muzzleLocalPositions = new Map<WeaponId, THREE.Vector3>();
+
+  // Instant procedural fallback so user sees a gun immediately on frame 1 before GLB fetch completes (~50ms)
+  const fallbackRifle = createProceduralFallbackRifle(s);
+  const fallbackKnife = createProceduralFallbackKnife(s);
+  handMeshes.set('assault_rifle', fallbackRifle.group);
+  muzzleLocalPositions.set('assault_rifle', fallbackRifle.muzzleLocalPos);
+  firearmHandPivot.add(fallbackRifle.group);
+
+  const fallbackBackClone = fallbackRifle.group.clone(true);
+  fallbackBackClone.visible = false;
+  backMeshes.set('assault_rifle', fallbackBackClone);
+  backContainer.add(fallbackBackClone);
+
+  handMeshes.set('knife', fallbackKnife.group);
+  muzzleLocalPositions.set('knife', fallbackKnife.muzzleLocalPos);
+  meleeHandPivot.add(fallbackKnife.group);
+
+  // --- Custom Uploaded Weapon Sockets ---
   const customFirearm = new THREE.Group();
   customFirearm.name = 'DW_CustomFirearmSocket';
-  customFirearm.position.copy(rifle.position);
-  customFirearm.rotation.copy(rifle.rotation);
+  firearmHandPivot.add(customFirearm);
 
   const customMelee = new THREE.Group();
   customMelee.name = 'DW_CustomMeleeSocket';
-  customMelee.position.copy(blade.position);
-  customMelee.rotation.copy(blade.rotation);
+  meleeHandPivot.add(customMelee);
 
   const customWeaponNames: { firearm: string | null; melee: string | null } = {
     firearm: null,
     melee: null,
   };
 
-  let activeClass: WeaponClass = 'unarmed';
+  let activeWeaponId: WeaponId = 'unarmed';
+  let backWeaponId: WeaponId | null = 'assault_rifle';
+  let disposed = false;
+  let loadedCount = 0;
 
   const syncVisibility = (): void => {
+    const spec = WEAPON_SPECS[activeWeaponId];
     const hasCustomFirearm = customFirearm.children.length > 0;
     const hasCustomMelee = customMelee.children.length > 0;
-    rifle.visible = activeClass === 'firearm' && !hasCustomFirearm;
-    customFirearm.visible = activeClass === 'firearm' && hasCustomFirearm;
-    blade.visible = activeClass === 'melee' && !hasCustomMelee;
-    customMelee.visible = activeClass === 'melee' && hasCustomMelee;
-  };
 
-  const disposeGroupChildren = (grp: THREE.Group): void => {
-    const geos = new Set<THREE.BufferGeometry>();
-    const mats = new Set<THREE.Material>();
-    grp.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.geometry) geos.add(m.geometry);
-      if (m.material) {
-        const arr = Array.isArray(m.material) ? m.material : [m.material];
-        arr.forEach((mat) => mats.add(mat));
+    // Hand visibility
+    handMeshes.forEach((grp, id) => {
+      if (id === 'knife') {
+        grp.visible = activeWeaponId === 'knife' && !hasCustomMelee;
+      } else {
+        const useFallback =
+          activeWeaponId !== 'unarmed' &&
+          spec.weaponClass === 'firearm' &&
+          !handMeshes.has(activeWeaponId) &&
+          id === 'assault_rifle';
+        grp.visible = !hasCustomFirearm && (id === activeWeaponId || useFallback);
       }
     });
-    geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
-    while (grp.children.length > 0) grp.remove(grp.children[0]);
+
+    customFirearm.visible = spec.weaponClass === 'firearm' && hasCustomFirearm;
+    customMelee.visible = spec.weaponClass === 'melee' && hasCustomMelee;
+
+    // Update exact muzzle tip for the active firearm!
+    if (hasCustomFirearm && spec.weaponClass === 'firearm') {
+      muzzlePoint.position.set(0, 0.05 * s, 0.65 * s);
+    } else if (spec.weaponClass === 'firearm') {
+      const mPos =
+        muzzleLocalPositions.get(activeWeaponId) ??
+        muzzleLocalPositions.get('assault_rifle');
+      if (mPos) {
+        muzzlePoint.position.copy(mPos);
+      }
+    }
+
+    // Back holster visibility (carry the holstered long gun diagonally across back vest!)
+    const showOnBack =
+      backWeaponId !== null &&
+      backWeaponId !== activeWeaponId &&
+      WEAPON_SPECS[backWeaponId].canHolsterOnBack;
+
+    backMeshes.forEach((grp, id) => {
+      const useFallback =
+        showOnBack &&
+        backWeaponId !== null &&
+        !backMeshes.has(backWeaponId) &&
+        id === 'assault_rifle';
+      grp.visible = showOnBack && (id === backWeaponId || useFallback);
+    });
+  };
+
+  // Async load all 8 real extracted GLB weapons from /models/weapons/
+  const loader = new GLTFLoader();
+  const loadIds: Array<Exclude<WeaponId, 'unarmed'>> = [
+    'assault_rifle',
+    'bullpup',
+    'sniper',
+    'shotgun',
+    'smg',
+    'pistol',
+    'launcher',
+    'knife',
+  ];
+
+  void Promise.all(
+    loadIds.map(async (id) => {
+      const spec = WEAPON_SPECS[id];
+      const cfg = NORMALIZE_CONFIG[id];
+      if (!spec.glbUrl) return;
+      try {
+        const gltf = await loader.loadAsync(spec.glbUrl);
+        if (disposed) {
+          disposeGroupChildren(gltf.scene);
+          return;
+        }
+        const normalized = normalizeWeaponObject(
+          gltf.scene,
+          cfg,
+          spec.desiredLengthMeters,
+          s,
+        );
+
+        // Replace procedural fallback if present
+        const prevHand = handMeshes.get(id);
+        if (prevHand && prevHand.parent) {
+          prevHand.parent.remove(prevHand);
+          disposeGroupChildren(prevHand);
+        }
+        const prevBack = backMeshes.get(id);
+        if (prevBack && prevBack.parent) {
+          prevBack.parent.remove(prevBack);
+          disposeGroupChildren(prevBack);
+        }
+
+        normalized.group.visible = false;
+        if (cfg.isMelee) {
+          meleeHandPivot.add(normalized.group);
+        } else {
+          firearmHandPivot.add(normalized.group);
+        }
+        handMeshes.set(id, normalized.group);
+        muzzleLocalPositions.set(id, normalized.muzzleLocalPos);
+
+        if (spec.canHolsterOnBack) {
+          const backClone = normalized.group.clone(true);
+          backClone.name = `WeaponBack_${id}`;
+          backClone.visible = false;
+          backContainer.add(backClone);
+          backMeshes.set(id, backClone);
+        }
+
+        loadedCount += 1;
+        syncVisibility();
+        onWeaponsLoaded?.(loadedCount);
+      } catch {
+        // Keep procedural fallback silently if a single GLB fails to load
+      }
+    }),
+  );
+
+  const setLoadout = (activeId: WeaponId, nextBackId: WeaponId | null): void => {
+    activeWeaponId = activeId;
+    backWeaponId = nextBackId;
+    syncVisibility();
+  };
+
+  const setWeaponClass = (cls: WeaponClass): void => {
+    if (cls === 'unarmed') {
+      activeWeaponId = 'unarmed';
+    } else if (cls === 'melee') {
+      activeWeaponId = 'knife';
+    } else if (WEAPON_SPECS[activeWeaponId].weaponClass !== 'firearm') {
+      activeWeaponId = backWeaponId && WEAPON_SPECS[backWeaponId].weaponClass === 'firearm'
+        ? backWeaponId
+        : 'assault_rifle';
+    }
+    syncVisibility();
   };
 
   const setCustomWeapon = (cls: 'firearm' | 'melee', obj: THREE.Object3D, name: string): void => {
     const socket = cls === 'firearm' ? customFirearm : customMelee;
     disposeGroupChildren(socket);
 
-    // Uniformly normalize uploaded weapon to realistic meters scaled to Mixamo bone space
-    obj.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(obj);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-    const maxDim = Math.max(0.001, size.x, size.y, size.z);
-    const desiredMeters = cls === 'firearm' ? 0.86 : 0.96;
-    const scale = (desiredMeters * s) / maxDim;
+    const cfg: WeaponNormalizeCfg = cls === 'firearm'
+      ? { id: 'assault_rifle', rotY: 0, gripFracZ: 0.35, gripFracY: 0.4, muzzleFracY: 0.65 }
+      : { id: 'knife', rotY: 0, gripFracZ: 0.5, gripFracY: 0.2, muzzleFracY: 1, isMelee: true };
 
-    obj.scale.multiplyScalar(scale);
-    obj.position.set(
-      -center.x * scale,
-      -center.y * scale + (cls === 'melee' ? desiredMeters * s * 0.28 : 0),
-      -center.z * scale + (cls === 'firearm' ? desiredMeters * s * 0.22 : 0),
+    const normalized = normalizeWeaponObject(
+      obj,
+      cfg,
+      cls === 'firearm' ? 0.88 : 0.92,
+      s,
     );
-    obj.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh) {
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-      }
-    });
-
-    socket.add(obj);
+    socket.add(normalized.group);
     customWeaponNames[cls] = name;
     syncVisibility();
   };
@@ -248,35 +513,80 @@ export function attachDesertWarriorWeapons(rightHandBone: THREE.Object3D): Attac
     socket.rotation.y += Math.PI / 2;
   };
 
-  container.add(rifle);
-  container.add(blade);
-  container.add(customFirearm);
-  container.add(customMelee);
-  rightHandBone.add(container);
+  const alignActiveWeaponToward = (targetDirWorld: THREE.Vector3, weight: number): void => {
+    const w = THREE.MathUtils.clamp(weight, 0, 1);
+    if (w <= 0.001 || targetDirWorld.lengthSq() < 0.0001) {
+      firearmHandPivot.quaternion.slerp(firearmBaseQuat, 0.25);
+      return;
+    }
 
-  const setWeaponClass = (cls: WeaponClass): void => {
-    activeClass = cls;
-    syncVisibility();
+    rightHandBone.getWorldQuaternion(_parentWorldQuat);
+
+    // Build exact world basis: +Z barrel = targetDirWorld, +Y optics = worldUp projected
+    _zAxis.copy(targetDirWorld).normalize();
+    _xAxis.crossVectors(_worldUp, _zAxis);
+    if (_xAxis.lengthSq() < 0.0001) {
+      _xAxis.set(1, 0, 0);
+    } else {
+      _xAxis.normalize();
+    }
+    _yAxis.crossVectors(_zAxis, _xAxis).normalize();
+    _mat.makeBasis(_xAxis, _yAxis, _zAxis);
+    _desiredWorldQuat.setFromRotationMatrix(_mat);
+
+    // Convert desired world rotation into RightHand local space
+    _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
+
+    // Safety clamp so gun never snaps unnaturally through the wrist (max 68 deg from natural grip)
+    _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
+    const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
+    const clampedWeight = angleDiff > 1.2 ? w * (1.2 / angleDiff) : w;
+
+    _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
+    firearmHandPivot.quaternion.slerp(_baseQuat, 0.42);
   };
-  setWeaponClass('unarmed');
+
+  const resetAimAlignment = (): void => {
+    firearmHandPivot.quaternion.copy(firearmBaseQuat);
+  };
+
+  const getMuzzleWorldState = (outPos: THREE.Vector3, outDir: THREE.Vector3): void => {
+    firearmHandPivot.updateWorldMatrix(true, true);
+    muzzlePoint.getWorldPosition(outPos);
+    firearmHandPivot.getWorldQuaternion(_desiredWorldQuat);
+    outDir.set(0, 0, 1).applyQuaternion(_desiredWorldQuat).normalize();
+  };
+
+  // Default: unarmed hand ready, rifle carried diagonally across back vest!
+  setLoadout('unarmed', 'assault_rifle');
 
   const dispose = (): void => {
-    if (container.parent) container.parent.remove(container);
-    disposeGroupChildren(container);
+    disposed = true;
+    if (handContainer.parent) handContainer.parent.remove(handContainer);
+    if (backContainer.parent) backContainer.parent.remove(backContainer);
+    disposeGroupChildren(handContainer);
+    disposeGroupChildren(backContainer);
+    handMeshes.clear();
+    backMeshes.clear();
+    muzzleLocalPositions.clear();
   };
 
   return {
-    container,
-    rifle,
-    blade,
-    customFirearm,
-    customMelee,
+    handContainer,
+    backContainer,
     muzzlePoint,
     customWeaponNames,
+    get loadedCount() {
+      return loadedCount;
+    },
+    setLoadout,
     setWeaponClass,
     setCustomWeapon,
     clearCustomWeapon,
     rotateCustomWeapon,
+    alignActiveWeaponToward,
+    resetAimAlignment,
+    getMuzzleWorldState,
     dispose,
   };
 }

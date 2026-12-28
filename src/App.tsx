@@ -5,7 +5,7 @@ import { BottomDock } from './components/BottomDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { UnityExportModal } from './components/UnityExportModal';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
-import type { AnimationSlot, SceneSnapshot } from './types';
+import { WEAPON_SPECS, type AnimationSlot, type AudioSlot, type SceneSnapshot } from './types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -13,8 +13,10 @@ export default function App() {
   const charInputRef = useRef<HTMLInputElement | null>(null);
   const motionInputRef = useRef<HTMLInputElement | null>(null);
   const weaponInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const pendingMotionSlotRef = useRef<AnimationSlot>('custom');
   const pendingWeaponSlotRef = useRef<'firearm' | 'melee'>('firearm');
+  const pendingAudioSlotRef = useRef<AudioSlot>('fire');
 
   const [snapshot, setSnapshot] = useState<SceneSnapshot | null>(null);
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -82,10 +84,25 @@ export default function App() {
     e.target.value = '';
   }, []);
 
+  const openAudioPicker = useCallback((slot: AudioSlot) => {
+    pendingAudioSlotRef.current = slot;
+    audioInputRef.current?.click();
+  }, []);
+
   const handleWeaponFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file && managerRef.current) {
       await managerRef.current.importWeaponFile(file, pendingWeaponSlotRef.current);
+    }
+    e.target.value = '';
+  }, []);
+
+  const handleAudioFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && managerRef.current) {
+      const snap = managerRef.current.getSnapshot();
+      const targetWeapon = snap.weaponClass === 'firearm' ? snap.weaponId : undefined;
+      await managerRef.current.importWeaponAudio(pendingAudioSlotRef.current, file, targetWeapon);
     }
     e.target.value = '';
   }, []);
@@ -148,6 +165,13 @@ export default function App() {
         type="file"
         accept=".glb,.gltf,.fbx,.obj"
         onChange={handleWeaponFileChange}
+        className="hidden"
+      />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.ogg,.m4a"
+        onChange={handleAudioFileChange}
         className="hidden"
       />
 
@@ -234,29 +258,57 @@ export default function App() {
               }`}
             />
           </div>
-          <div className="fixed top-16 left-5 z-20 pointer-events-none flex flex-col gap-1 text-right bg-[rgba(14,18,26,0.88)] border border-white/10 rounded-xl px-4 py-2.5 tabular-nums">
-            <div className="flex items-baseline justify-between gap-6">
+          <div className="fixed top-16 left-5 z-20 pointer-events-none flex flex-col gap-1 text-right bg-[rgba(14,18,26,0.9)] border border-white/10 rounded-xl px-4 py-2.5 tabular-nums min-w-[155px]">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-[11px] text-slate-400">السلاح</span>
+              <span className="text-xs font-bold text-amber-300">
+                {WEAPON_SPECS[snapshot.weaponId].shortAr}
+              </span>
+            </div>
+            {snapshot.playHud.backWeaponId && snapshot.playHud.backWeaponId !== snapshot.weaponId && (
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-[10px] text-slate-400">على الظهر</span>
+                <span className="text-[11px] font-semibold text-sky-300">
+                  {WEAPON_SPECS[snapshot.playHud.backWeaponId].shortAr}
+                </span>
+              </div>
+            )}
+            <div className="flex items-baseline justify-between gap-4">
               <span className="text-[11px] text-slate-400">النقاط</span>
               <span className="font-display text-lg font-bold text-amber-400">{snapshot.playHud.score}</span>
             </div>
-            <div className="flex items-baseline justify-between gap-6">
-              <span className="text-[11px] text-slate-400">الذخيرة</span>
-              <span className="font-display text-base font-bold text-white">
-                {snapshot.playHud.reloading ? 'تعبئة...' : `${snapshot.playHud.ammo}/${snapshot.playHud.maxAmmo}`}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-6">
+            {snapshot.weaponClass === 'firearm' && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-baseline justify-between gap-4">
+                  <span className="text-[11px] text-slate-400">الذخيرة</span>
+                  <span className="font-display text-sm font-bold text-white">
+                    {snapshot.playHud.reloading
+                      ? `تلقيم ${Math.round(snapshot.playHud.reloadProgress * 100)}%`
+                      : `${snapshot.playHud.ammo}/${snapshot.playHud.maxAmmo} · ${snapshot.playHud.reserveAmmo}`}
+                  </span>
+                </div>
+                {snapshot.playHud.reloading && (
+                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400"
+                      style={{ width: `${Math.round(snapshot.playHud.reloadProgress * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="flex items-baseline justify-between gap-4">
               <span className="text-[11px] text-slate-400">الأهداف</span>
               <span className="text-xs font-semibold text-slate-200">
                 {snapshot.playHud.targetsAlive} / {snapshot.playHud.targetsTotal}
               </span>
             </div>
-            <div className="flex items-baseline justify-between gap-6 pt-1 border-t border-white/10">
+            <div className="flex items-baseline justify-between gap-4 pt-1 border-t border-white/10">
               <span className="text-[11px] text-slate-400">الحالة</span>
               <span className="text-[11px] font-semibold text-sky-300">{snapshot.playHud.activeAction}</span>
             </div>
             {snapshot.playHud.lastDamageDealt > 0 && (
-              <div className="flex items-baseline justify-between gap-6">
+              <div className="flex items-baseline justify-between gap-4">
                 <span className="text-[11px] text-slate-400">آخر ضرر</span>
                 <span className="text-xs font-bold text-amber-300">-{snapshot.playHud.lastDamageDealt}</span>
               </div>
@@ -267,6 +319,8 @@ export default function App() {
             <MobileTouchControls
               hud={snapshot.playHud}
               weaponClass={snapshot.weaponClass}
+              weaponId={snapshot.weaponId}
+              onSelectWeapon={(id) => managerRef.current?.selectWeapon(id)}
               onMove={(x, y) => managerRef.current?.setVirtualMove(x, y)}
               onSprint={(a) => managerRef.current?.setVirtualSprint(a)}
               onCrouch={(a) => managerRef.current?.setVirtualCrouch(a)}
@@ -355,6 +409,12 @@ export default function App() {
           onClearWeapon={(slot) => managerRef.current?.clearCustomWeapon(slot)}
           onRotateWeapon={(slot) => managerRef.current?.rotateCustomWeapon(slot)}
           onSelectWeaponClass={(cls) => managerRef.current?.setWeaponClass(cls)}
+          onSelectWeapon={(id) => managerRef.current?.selectWeapon(id)}
+          onImportAudio={openAudioPicker}
+          onClearAudio={(slot) => {
+            const target = snapshot.weaponClass === 'firearm' ? snapshot.weaponId : undefined;
+            managerRef.current?.clearWeaponAudio(slot, target);
+          }}
           onSelectClip={(id) => managerRef.current?.selectClip(id)}
           onRemoveClip={(id) => managerRef.current?.removeClip(id)}
           onChangeClipSlot={(id, slot) => managerRef.current?.setClipSlot(id, slot)}

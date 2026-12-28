@@ -11,6 +11,232 @@ export type AnimationSlot =
 
 export type WeaponClass = 'unarmed' | 'firearm' | 'melee';
 
+export type WeaponId =
+  | 'unarmed'
+  | 'assault_rifle'
+  | 'bullpup'
+  | 'sniper'
+  | 'shotgun'
+  | 'smg'
+  | 'pistol'
+  | 'launcher'
+  | 'knife';
+
+export type AudioSlot = 'fire' | 'reload' | 'equip' | 'empty' | 'hit';
+
+export interface WeaponSpec {
+  id: WeaponId;
+  ar: string;
+  shortAr: string;
+  weaponClass: WeaponClass;
+  canHolsterOnBack: boolean;
+  glbUrl?: string;
+  desiredLengthMeters: number;
+  maxAmmo: number;
+  reserveAmmo: number;
+  fireRate: number;
+  reloadDuration: number;
+  damage: number;
+  pellets: number;
+  spread: number;
+  zoomFov: number;
+  shake: number;
+  splashRadius?: number;
+  muzzleColor?: number;
+}
+
+export const WEAPON_ORDER: WeaponId[] = [
+  'assault_rifle',
+  'bullpup',
+  'sniper',
+  'shotgun',
+  'smg',
+  'pistol',
+  'launcher',
+  'knife',
+  'unarmed',
+];
+
+export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
+  assault_rifle: {
+    id: 'assault_rifle',
+    ar: 'بندقية هجومية',
+    shortAr: 'بندقية',
+    weaponClass: 'firearm',
+    canHolsterOnBack: true,
+    glbUrl: '/models/weapons/assault_rifle.glb',
+    desiredLengthMeters: 0.9,
+    maxAmmo: 30,
+    reserveAmmo: 150,
+    fireRate: 0.115,
+    reloadDuration: 1.25,
+    damage: 26,
+    pellets: 1,
+    spread: 0.012,
+    zoomFov: 44,
+    shake: 0.08,
+    muzzleColor: 0xffb347,
+  },
+  bullpup: {
+    id: 'bullpup',
+    ar: 'بندقية بول باب',
+    shortAr: 'بول باب',
+    weaponClass: 'firearm',
+    canHolsterOnBack: true,
+    glbUrl: '/models/weapons/bullpup.glb',
+    desiredLengthMeters: 0.84,
+    maxAmmo: 35,
+    reserveAmmo: 140,
+    fireRate: 0.095,
+    reloadDuration: 1.35,
+    damage: 24,
+    pellets: 1,
+    spread: 0.014,
+    zoomFov: 42,
+    shake: 0.075,
+    muzzleColor: 0xfcd34d,
+  },
+  sniper: {
+    id: 'sniper',
+    ar: 'بندقية قناصة',
+    shortAr: 'قناصة',
+    weaponClass: 'firearm',
+    canHolsterOnBack: true,
+    glbUrl: '/models/weapons/sniper.glb',
+    desiredLengthMeters: 1.18,
+    maxAmmo: 8,
+    reserveAmmo: 40,
+    fireRate: 0.68,
+    reloadDuration: 1.75,
+    damage: 96,
+    pellets: 1,
+    spread: 0.002,
+    zoomFov: 26,
+    shake: 0.16,
+    muzzleColor: 0xfef08a,
+  },
+  shotgun: {
+    id: 'shotgun',
+    ar: 'بندقية شوت قن',
+    shortAr: 'شوت قن',
+    weaponClass: 'firearm',
+    canHolsterOnBack: true,
+    glbUrl: '/models/weapons/shotgun.glb',
+    desiredLengthMeters: 0.94,
+    maxAmmo: 8,
+    reserveAmmo: 48,
+    fireRate: 0.54,
+    reloadDuration: 1.55,
+    damage: 20,
+    pellets: 6,
+    spread: 0.075,
+    zoomFov: 48,
+    shake: 0.17,
+    muzzleColor: 0xff8a3d,
+  },
+  smg: {
+    id: 'smg',
+    ar: 'رشاش خفيف SMG',
+    shortAr: 'رشاش',
+    weaponClass: 'firearm',
+    canHolsterOnBack: false,
+    glbUrl: '/models/weapons/smg.glb',
+    desiredLengthMeters: 0.64,
+    maxAmmo: 40,
+    reserveAmmo: 200,
+    fireRate: 0.072,
+    reloadDuration: 1.05,
+    damage: 17,
+    pellets: 1,
+    spread: 0.026,
+    zoomFov: 48,
+    shake: 0.055,
+    muzzleColor: 0xfbbf24,
+  },
+  pistol: {
+    id: 'pistol',
+    ar: 'مسدس كاتم',
+    shortAr: 'مسدس',
+    weaponClass: 'firearm',
+    canHolsterOnBack: false,
+    glbUrl: '/models/weapons/pistol.glb',
+    desiredLengthMeters: 0.34,
+    maxAmmo: 15,
+    reserveAmmo: 90,
+    fireRate: 0.175,
+    reloadDuration: 0.9,
+    damage: 28,
+    pellets: 1,
+    spread: 0.01,
+    zoomFov: 48,
+    shake: 0.04,
+    muzzleColor: 0xfde68a,
+  },
+  launcher: {
+    id: 'launcher',
+    ar: 'قاذف صواريخ',
+    shortAr: 'قاذف',
+    weaponClass: 'firearm',
+    canHolsterOnBack: true,
+    glbUrl: '/models/weapons/launcher.glb',
+    desiredLengthMeters: 0.96,
+    maxAmmo: 2,
+    reserveAmmo: 12,
+    fireRate: 1.05,
+    reloadDuration: 2.1,
+    damage: 140,
+    pellets: 1,
+    spread: 0.004,
+    zoomFov: 42,
+    shake: 0.24,
+    splashRadius: 4.5,
+    muzzleColor: 0xff5a1f,
+  },
+  knife: {
+    id: 'knife',
+    ar: 'خنجر تكتيكي',
+    shortAr: 'خنجر',
+    weaponClass: 'melee',
+    canHolsterOnBack: false,
+    glbUrl: '/models/weapons/knife.glb',
+    desiredLengthMeters: 0.42,
+    maxAmmo: 0,
+    reserveAmmo: 0,
+    fireRate: 0.35,
+    reloadDuration: 0,
+    damage: 38,
+    pellets: 1,
+    spread: 0,
+    zoomFov: 52,
+    shake: 0.08,
+  },
+  unarmed: {
+    id: 'unarmed',
+    ar: 'قتال يدوي',
+    shortAr: 'يدوي',
+    weaponClass: 'unarmed',
+    canHolsterOnBack: false,
+    desiredLengthMeters: 0,
+    maxAmmo: 0,
+    reserveAmmo: 0,
+    fireRate: 0.35,
+    reloadDuration: 0,
+    damage: 24,
+    pellets: 1,
+    spread: 0,
+    zoomFov: 52,
+    shake: 0.07,
+  },
+};
+
+export const AUDIO_SLOT_LABELS_AR: Record<AudioSlot, string> = {
+  fire: 'إطلاق',
+  reload: 'تلقيم',
+  equip: 'تبديل',
+  empty: 'فراغ',
+  hit: 'إصابة',
+};
+
 export type CharacterPresetId = 'desert_warrior' | 'sniper';
 
 export type AnimCategory =
@@ -123,6 +349,11 @@ export interface PlayHudState {
   maxHealth: number;
   ammo: number;
   maxAmmo: number;
+  reserveAmmo: number;
+  reloadProgress: number;
+  weaponId: WeaponId;
+  backWeaponId: WeaponId | null;
+  weaponSwitching: boolean;
   score: number;
   targetsAlive: number;
   targetsTotal: number;
@@ -165,7 +396,11 @@ export interface SceneSnapshot {
   character: CharacterInfo;
   activePreset: CharacterPresetId;
   weaponClass: WeaponClass;
+  weaponId: WeaponId;
+  backWeaponId: WeaponId | null;
+  weaponsLoadedCount: number;
   customWeaponNames: { firearm: string | null; melee: string | null };
+  loadedAudioSlots: Record<string, string>;
   poseReport: PoseReport | null;
   clips: ClipItem[];
   animManifest: WarriorAnimManifestEntry[];

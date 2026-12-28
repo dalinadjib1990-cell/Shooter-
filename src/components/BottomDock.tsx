@@ -20,15 +20,19 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  AUDIO_SLOT_LABELS_AR,
   CATEGORY_LABELS_AR,
   SLOT_LABELS_AR,
-  WEAPON_CLASS_LABELS_AR,
+  WEAPON_ORDER,
+  WEAPON_SPECS,
   type AnimCategory,
   type AnimationSlot,
+  type AudioSlot,
   type CameraPreset,
   type RetargetMode,
   type SceneSnapshot,
   type WeaponClass,
+  type WeaponId,
 } from '../types';
 
 type DockTab = 'character' | 'animations' | 'play';
@@ -45,6 +49,9 @@ interface BottomDockProps {
   onClearWeapon: (slot: 'firearm' | 'melee') => void;
   onRotateWeapon: (slot: 'firearm' | 'melee') => void;
   onSelectWeaponClass: (cls: WeaponClass) => void;
+  onSelectWeapon: (id: WeaponId) => void;
+  onImportAudio: (slot: AudioSlot) => void;
+  onClearAudio: (slot: AudioSlot) => void;
   onSelectClip: (id: string) => void;
   onRemoveClip: (id: string) => void;
   onChangeClipSlot: (id: string, slot: AnimationSlot) => void;
@@ -98,6 +105,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onClearWeapon,
   onRotateWeapon,
   onSelectWeaponClass,
+  onSelectWeapon,
+  onImportAudio,
+  onClearAudio,
   onSelectClip,
   onRemoveClip,
   onChangeClipSlot,
@@ -593,21 +603,28 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               </div>
 
               {snapshot.activePreset === 'desert_warrior' && (
-                <div className="flex items-center gap-1 bg-white/5 rounded-lg p-0.5 shrink-0">
-                  {(['unarmed', 'firearm', 'melee'] as WeaponClass[]).map((wc) => (
-                    <button
-                      key={wc}
-                      type="button"
-                      onClick={() => onSelectWeaponClass(wc)}
-                      className={`px-2 py-1 text-[10px] font-semibold rounded transition-colors whitespace-nowrap cursor-pointer ${
-                        snapshot.weaponClass === wc
-                          ? 'bg-amber-500 text-[#0c0f14]'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {WEAPON_CLASS_LABELS_AR[wc]}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-1 overflow-x-auto max-w-full bg-white/5 rounded-lg p-0.5 studio-scroll">
+                  {WEAPON_ORDER.map((id) => {
+                    const sp = WEAPON_SPECS[id];
+                    const active = snapshot.weaponId === id;
+                    const onBack = snapshot.backWeaponId === id && !active;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onSelectWeapon(id)}
+                        className={`px-2 py-1 text-[10px] font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-amber-500 text-[#0c0f14]'
+                            : onBack
+                              ? 'bg-sky-500/20 text-sky-200'
+                              : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {sp.shortAr}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -735,8 +752,40 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               <span><strong className="text-amber-400 font-mono-code">Q</strong> سلاح</span>
             </div>
 
-            {/* Quick weapon upload + reaction test + audio */}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Quick weapon upload + Audio Upload Slots + reaction test */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['fire', 'reload', 'equip', 'empty', 'hit'] as AudioSlot[]).map((slot) => {
+                const keySpecific = `${snapshot.weaponId}:${slot}`;
+                const keyGlobal = `global:${slot}`;
+                const loadedName = snapshot.loadedAudioSlots[keySpecific] || snapshot.loadedAudioSlots[keyGlobal];
+                return (
+                  <div key={slot} className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onImportAudio(slot)}
+                      title={loadedName ? `صوت مخصص: ${loadedName}` : `رفع صوت ${AUDIO_SLOT_LABELS_AR[slot]} (MP3/WAV/OGG)`}
+                      className={`flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-lg border whitespace-nowrap shrink-0 cursor-pointer ${
+                        loadedName
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                          : 'bg-white/6 border-white/12 text-slate-300 hover:bg-white/12'
+                      }`}
+                    >
+                      <Volume2 className="w-3 h-3" />
+                      <span>{AUDIO_SLOT_LABELS_AR[slot]}</span>
+                    </button>
+                    {loadedName && (
+                      <button
+                        type="button"
+                        onClick={() => onClearAudio(slot)}
+                        aria-label="إزالة الصوت المخصص"
+                        className="text-[10px] text-red-300 hover:text-red-200 px-0.5 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => onImportWeapon(snapshot.weaponClass === 'melee' ? 'melee' : 'firearm')}

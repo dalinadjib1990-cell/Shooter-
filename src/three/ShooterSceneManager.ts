@@ -1,19 +1,23 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type {
-  AnimationSlot,
-  AppMode,
-  CameraPreset,
-  CharacterInfo,
-  CharacterPresetId,
-  ClipItem,
-  PlayHudState,
-  PoseReport,
-  RetargetMode,
-  SceneSnapshot,
-  WarriorAnimManifestEntry,
-  WeaponClass,
+import {
+  WEAPON_ORDER,
+  WEAPON_SPECS,
+  type AnimationSlot,
+  type AppMode,
+  type AudioSlot,
+  type CameraPreset,
+  type CharacterInfo,
+  type CharacterPresetId,
+  type ClipItem,
+  type PlayHudState,
+  type PoseReport,
+  type RetargetMode,
+  type SceneSnapshot,
+  type WarriorAnimManifestEntry,
+  type WeaponClass,
+  type WeaponId,
 } from '../types';
 import {
   createDesertWarriorProceduralFallbacks,
@@ -121,7 +125,14 @@ export class ShooterSceneManager {
   private activePreset: CharacterPresetId = 'sniper';
   private desertWarriorLoading = false;
   private weaponClass: WeaponClass = 'unarmed';
+  private weaponId: WeaponId = 'unarmed';
+  private backWeaponId: WeaponId | null = 'assault_rifle';
+  private weaponSwapTimer = 0;
+  private pendingSwapWeaponId: WeaponId | null = null;
   private weaponRig: AttachedWeaponRig | null = null;
+  private reloadDurationTotal = 1.25;
+  private magAmmoMap: Record<WeaponId, number> = this.createInitialMagAmmo();
+  private reserveAmmoMap: Record<WeaponId, number> = this.createInitialReserveAmmo();
   private restHipsPosition = new THREE.Vector3(0, 12.8, 0);
   private animManifest: WarriorAnimManifestEntry[] = [];
   private charInfo: CharacterInfo = {
@@ -247,6 +258,11 @@ export class ShooterSceneManager {
     maxHealth: 100,
     ammo: 30,
     maxAmmo: 30,
+    reserveAmmo: 150,
+    reloadProgress: 0,
+    weaponId: 'unarmed',
+    backWeaponId: 'assault_rifle',
+    weaponSwitching: false,
     score: 0,
     targetsAlive: 8,
     targetsTotal: 8,
@@ -268,6 +284,32 @@ export class ShooterSceneManager {
     tripleKickActive: false,
     nearObstacle: false,
   };
+
+  private createInitialMagAmmo(): Record<WeaponId, number> {
+    const out = {} as Record<WeaponId, number>;
+    WEAPON_ORDER.forEach((id) => {
+      out[id] = WEAPON_SPECS[id].maxAmmo;
+    });
+    return out;
+  }
+
+  private createInitialReserveAmmo(): Record<WeaponId, number> {
+    const out = {} as Record<WeaponId, number>;
+    WEAPON_ORDER.forEach((id) => {
+      out[id] = WEAPON_SPECS[id].reserveAmmo;
+    });
+    return out;
+  }
+
+  private syncAmmoHud(): void {
+    const spec = WEAPON_SPECS[this.weaponId];
+    this.playHud.weaponId = this.weaponId;
+    this.playHud.weaponClass = spec.weaponClass;
+    this.playHud.backWeaponId = this.backWeaponId;
+    this.playHud.ammo = this.magAmmoMap[this.weaponId] ?? 0;
+    this.playHud.maxAmmo = spec.maxAmmo;
+    this.playHud.reserveAmmo = this.reserveAmmoMap[this.weaponId] ?? 0;
+  }
 
   constructor(container: HTMLElement, onStateChange: (snapshot: SceneSnapshot) => void) {
     this.container = container;
@@ -666,10 +708,16 @@ export class ShooterSceneManager {
       this.autoRigged = false;
       this.facingOffsetDeg = 0;
 
-      // Attach procedural tactical Rifle & Combat Blade to RightHand bone
+      // Attach full 8-weapon tactical arsenal (RightHand active socket + Spine2 diagonal back holster!)
       if (loaded.rightHandBone) {
-        this.weaponRig = attachDesertWarriorWeapons(loaded.rightHandBone);
-        this.weaponRig.setWeaponClass(this.weaponClass);
+        this.weaponRig = attachDesertWarriorWeapons(
+          loaded.rightHandBone,
+          loaded.spine2Bone,
+          () => {
+            if (!this.disposed) this.emitState();
+          },
+        );
+        this.weaponRig.setLoadout(this.weaponId, this.backWeaponId);
         this.muzzlePoint = this.weaponRig.muzzlePoint;
       }
 
@@ -1471,10 +1519,13 @@ export class ShooterSceneManager {
       this.camOrbitYaw = Math.PI;
       this.camOrbitPitch = 0.24;
       this.resetTargets();
-      this.playHud.ammo = this.playHud.maxAmmo;
+      this.magAmmoMap = this.createInitialMagAmmo();
+      this.reserveAmmoMap = this.createInitialReserveAmmo();
+      this.syncAmmoHud();
       this.playHud.health = this.playHud.maxHealth;
       this.playHud.score = 0;
       this.playHud.reloading = false;
+      this.playHud.reloadProgress = 0;
       this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.018);
       if (this.charWrapper) {
         this.charWrapper.position.set(0, 0, 0);
@@ -1491,6 +1542,9 @@ export class ShooterSceneManager {
       this.arenaGroup.visible = false;
       this.controls.enabled = true;
       this.controls.autoRotate = !this.isSoftwareGl && this.autoRotate;
+      this.camera.fov = 52;
+      this.camera.updateProjectionMatrix();
+      this.weaponRig?.resetAimAlignment();
       this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.032);
       if (this.charWrapper) {
         this.charWrapper.position.set(0, 0, 0);
@@ -1512,6 +1566,9 @@ export class ShooterSceneManager {
       t.coreMat.emissive.setHex(0xdc2626);
       t.coreMat.emissiveIntensity = 0.9;
     });
+    // Refill reserve ammo on each fresh target wave
+    this.reserveAmmoMap = this.createInitialReserveAmmo();
+    this.syncAmmoHud();
     this.playHud.targetsAlive = this.targets.length;
     this.playHud.targetsTotal = this.targets.length;
     this.emitState();
@@ -1555,36 +1612,114 @@ export class ShooterSceneManager {
     this.transitionActive = true;
   }
 
-  // --- Weapon Class & Smart Touch Controls API ---
-  public setWeaponClass(cls: WeaponClass): void {
+  // --- Full 8-Weapon Arsenal, Back-Holster Switching & Smart Touch Controls API ---
+  private applyLoadoutImmediate(nextId: WeaponId): void {
+    const prevId = this.weaponId;
+    if (prevId !== nextId && WEAPON_SPECS[prevId].canHolsterOnBack) {
+      // Automatically sling the previous long gun cleanly onto Desert Warrior's back!
+      this.backWeaponId = prevId;
+    } else if (nextId === this.backWeaponId && WEAPON_SPECS[nextId].canHolsterOnBack) {
+      // Drawing the gun currently on the back leaves no duplicate on the spine
+      this.backWeaponId = null;
+    } else if (!this.backWeaponId && nextId !== 'assault_rifle' && !WEAPON_SPECS[nextId].canHolsterOnBack) {
+      this.backWeaponId = 'assault_rifle';
+    }
+
+    this.weaponId = nextId;
+    this.weaponClass = WEAPON_SPECS[nextId].weaponClass;
+    this.weaponRig?.setLoadout(this.weaponId, this.backWeaponId);
+    this.syncAmmoHud();
+  }
+
+  public selectWeapon(id: WeaponId): void {
     if (this.isDeadState) return;
-    this.weaponClass = cls;
-    this.playHud.weaponClass = cls;
+    if (id === this.weaponId && this.pendingSwapWeaponId === null) return;
+
+    const spec = WEAPON_SPECS[id];
+    // Cancel any active reload cleanly when switching weapons
+    this.reloadTimer = 0;
+    this.playHud.reloading = false;
+    this.playHud.reloadProgress = 0;
     this.comboStep = 0;
     this.playHud.comboStep = 0;
     this.virtualAim = false;
     this.playHud.isAiming = false;
+    this.virtualFireHold = false;
 
-    if (this.weaponRig) {
-      this.weaponRig.setWeaponClass(cls);
+    const isHolstering = this.weaponId !== 'unarmed' && WEAPON_SPECS[this.weaponId].weaponClass === 'firearm';
+    this.audio.playEquip(id);
+
+    if (this.mode === 'play' && this.activePreset === 'desert_warrior') {
+      // Smooth holster/draw swap: swap parent socket mid-animation as hand crosses back/side!
+      this.pendingSwapWeaponId = id;
+      this.weaponSwapTimer = 0.24;
+      this.playHud.weaponSwitching = true;
+      this.actionLockTimer = 0.44;
+      this.playHud.activeAction = id === 'unarmed' ? 'إعادة السلاح للظهر' : `تبديل: ${spec.shortAr}`;
+      this.playHud.stateName = id === 'unarmed' ? 'weapon_holster' : 'weapon_equip';
+      this.playClipById(isHolstering && id === 'unarmed' ? 'rifle_unequip' : 'rifle_equip', 0.1, true, 1.35);
+      this.emitState();
+      return;
     }
+
+    // In Studio showcase mode swap immediately so user can inspect every gun in hand or on back
+    this.pendingSwapWeaponId = null;
+    this.weaponSwapTimer = 0;
+    this.playHud.weaponSwitching = false;
+    this.applyLoadoutImmediate(id);
+    this.playHud.activeAction = spec.ar;
+    this.playHud.stateName = spec.weaponClass === 'firearm' ? 'weapon_equip' : spec.weaponClass === 'melee' ? 'melee_ready' : 'unarmed_ready';
 
     if (this.activePreset === 'desert_warrior') {
-      if (cls === 'firearm') {
-        this.playClipById('rifle_equip', 0.14, true, 1.15);
-        this.playHud.activeAction = 'تجهيز البندقية';
-        this.playHud.stateName = 'weapon_equip';
-      } else if (cls === 'melee') {
-        this.playClipById('sword_slash', 0.14, true, 1.0);
-        this.playHud.activeAction = 'سلاح أبيض';
-        this.playHud.stateName = 'melee_ready';
+      if (spec.weaponClass === 'firearm') {
+        this.playClipById('rifle_fire', 0.12, false, 0.9);
+      } else if (spec.weaponClass === 'melee') {
+        this.playClipById('sword_slash', 0.12, true, 1.0);
       } else {
-        this.playClipById('rifle_unequip', 0.18, true, 1.35);
-        this.playHud.activeAction = 'قتال يدوي';
-        this.playHud.stateName = 'unarmed_ready';
+        this.playClipById('proc_idle', 0.14, false, 1.0);
       }
     }
-    this.actionLockTimer = this.mode === 'play' ? 0.35 : 0;
+    this.emitState();
+  }
+
+  public setWeaponClass(cls: WeaponClass): void {
+    if (cls === 'unarmed') {
+      this.selectWeapon('unarmed');
+    } else if (cls === 'melee') {
+      this.selectWeapon('knife');
+    } else {
+      const target =
+        this.weaponClass === 'firearm'
+          ? this.weaponId
+          : this.backWeaponId && WEAPON_SPECS[this.backWeaponId].weaponClass === 'firearm'
+            ? this.backWeaponId
+            : 'assault_rifle';
+      this.selectWeapon(target);
+    }
+  }
+
+  public cycleWeapon(dir: 1 | -1 = 1): void {
+    const idx = WEAPON_ORDER.indexOf(this.weaponId);
+    const nextIdx = (idx + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+    this.selectWeapon(WEAPON_ORDER[nextIdx]);
+  }
+
+  public async importWeaponAudio(slot: AudioSlot, file: File, weaponId?: WeaponId): Promise<void> {
+    try {
+      const name = await this.audio.loadCustomSound(slot, file, weaponId);
+      const targetLabel = weaponId ? WEAPON_SPECS[weaponId].shortAr : 'عام';
+      this.lastNotice = `تم ربط صوت "${name}" (${targetLabel} · ${slot}).`;
+      this.lastError = null;
+      this.emitState();
+    } catch (err) {
+      this.lastError = err instanceof Error ? err.message : 'تعذّر قراءة ملف الصوت (MP3/WAV/OGG).';
+      this.emitState();
+    }
+  }
+
+  public clearWeaponAudio(slot: AudioSlot, weaponId?: WeaponId): void {
+    this.audio.clearCustomSound(slot, weaponId);
+    this.lastNotice = 'تمت استعادة المؤثر الصوتي الافتراضي.';
     this.emitState();
   }
 
@@ -1624,9 +1759,7 @@ export class ShooterSceneManager {
   }
 
   public switchWeaponClass(): void {
-    const order: WeaponClass[] = ['unarmed', 'firearm', 'melee'];
-    const idx = order.indexOf(this.weaponClass);
-    this.setWeaponClass(order[(idx + 1) % order.length]);
+    this.cycleWeapon(1);
   }
 
   public setTouchControlsEnabled(enabled: boolean): void {
@@ -1973,46 +2106,66 @@ export class ShooterSceneManager {
 
   // --- Combat & VFX Actions ---
   public triggerShoot(): void {
-    if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0) return;
+    if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0 || this.weaponSwapTimer > 0) return;
 
-    // Auto-equip firearm if user clicks Shoot in Studio mode
-    if (this.mode === 'studio' && this.weaponClass !== 'firearm' && this.activePreset === 'desert_warrior') {
-      this.weaponClass = 'firearm';
-      this.playHud.weaponClass = 'firearm';
-      this.weaponRig?.setWeaponClass('firearm');
+    // Auto-equip primary firearm if user clicks Shoot in Studio mode
+    if (this.weaponClass !== 'firearm' && this.activePreset === 'desert_warrior') {
+      const targetId =
+        this.backWeaponId && WEAPON_SPECS[this.backWeaponId].weaponClass === 'firearm'
+          ? this.backWeaponId
+          : 'assault_rifle';
+      this.applyLoadoutImmediate(targetId);
     }
 
+    const spec = WEAPON_SPECS[this.weaponId];
     if (this.mode === 'play') {
-      if (this.playHud.ammo <= 0) {
-        this.triggerReload();
+      const curAmmo = this.magAmmoMap[this.weaponId] ?? 0;
+      if (curAmmo <= 0) {
+        if ((this.reserveAmmoMap[this.weaponId] ?? 0) > 0) {
+          this.triggerReload();
+        } else {
+          this.audio.playEmpty(this.weaponId);
+          this.shootCooldown = 0.25;
+          this.playHud.activeAction = 'نفدت الذخيرة!';
+          this.emitState();
+        }
         return;
       }
-      this.playHud.ammo -= 1;
-      this.shootCooldown = this.virtualAim ? 0.11 : 0.14;
-      this.actionLockTimer = 0.22;
-      this.camShake = this.virtualAim ? 0.07 : 0.12;
-      this.playHud.activeAction = this.virtualAim ? 'تصويب وإطلاق' : 'إطلاق نار';
+      this.magAmmoMap[this.weaponId] = curAmmo - 1;
+      this.syncAmmoHud();
+      this.shootCooldown = this.virtualAim ? spec.fireRate * 0.92 : spec.fireRate;
+      this.actionLockTimer = Math.max(0.18, Math.min(0.45, spec.fireRate * 1.4));
+      this.camShake = this.virtualAim ? spec.shake * 0.6 : spec.shake;
+      this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
       if (this.activePreset === 'desert_warrior') {
         this.shootAltToggle = !this.shootAltToggle;
-        const shootClip = this.virtualAim && this.shootAltToggle ? 'gunplay' : 'rifle_fire';
-        this.playClipById(shootClip, 0.06, true, 1.35);
+        const shootClip =
+          this.weaponId === 'pistol' && this.virtualCrouch
+            ? 'pistol_kneel'
+            : this.virtualAim && this.shootAltToggle
+              ? 'gunplay'
+              : 'rifle_fire';
+        this.playClipById(shootClip, 0.05, true, this.weaponId === 'sniper' || this.weaponId === 'launcher' ? 0.95 : 1.4);
       } else {
         this.playSlotAction('shoot', 0.08, true);
       }
     } else {
-      this.shootCooldown = 0.25;
+      this.shootCooldown = Math.max(0.22, spec.fireRate);
       if (this.activePreset === 'desert_warrior') {
         this.playClipById('rifle_fire', 0.08, true, 1.1);
       }
     }
 
-    this.audio.playShoot();
+    this.audio.playShoot(this.weaponId);
 
-    const origin = this.getMuzzleWorldPos();
+    // Orient barrel strictly toward enemy reticle direction before reading muzzle world tip!
     if (this.mode === 'play') {
-      _forward.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw)).normalize();
+      _forward
+        .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+        .normalize();
       this.playerYaw = Math.atan2(_forward.x, _forward.z);
+      this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
     } else if (this.charWrapper) {
       this.charWrapper.getWorldDirection(_forward).normalize();
       if (this.facingOffsetDeg !== 0) {
@@ -2022,33 +2175,75 @@ export class ShooterSceneManager {
       _forward.set(0, 0, 1);
     }
 
+    const origin = this.getMuzzleWorldPos();
     this.vfx.triggerMuzzleFlash(origin, _forward);
 
     if (this.mode === 'play') {
-      this.raycaster.set(origin, _forward);
-      this.raycaster.far = 42;
-      let hitTarget: TargetDrone | null = null;
-      let minDist = Infinity;
+      const pelletCount = Math.max(1, spec.pellets);
+      let anyHit = false;
+      let totalDmg = 0;
 
-      for (const target of this.targets) {
-        if (!target.alive) continue;
-        _vecA.copy(target.group.position);
-        _vecA.y += 1.45;
-        const distToRay = this.raycaster.ray.distanceToPoint(_vecA);
-        const along = _vecB.copy(_vecA).sub(origin).dot(_forward);
-        if (along > 0 && distToRay < target.radius && along < minDist) {
-          minDist = along;
-          hitTarget = target;
+      for (let p = 0; p < pelletCount; p++) {
+        const rayDir = _vecC.copy(_forward);
+        if (spec.spread > 0) {
+          const spreadMul = this.virtualAim ? 0.45 : 1.0;
+          rayDir.x += (Math.random() - 0.5) * spec.spread * spreadMul;
+          rayDir.y += (Math.random() - 0.5) * spec.spread * spreadMul * 0.7;
+          rayDir.z += (Math.random() - 0.5) * spec.spread * spreadMul;
+          rayDir.normalize();
+        }
+
+        this.raycaster.set(origin, rayDir);
+        this.raycaster.far = this.weaponId === 'sniper' ? 68 : 44;
+        let hitTarget: TargetDrone | null = null;
+        let minDist = Infinity;
+
+        for (const target of this.targets) {
+          if (!target.alive) continue;
+          _vecA.copy(target.group.position);
+          _vecA.y += 1.45;
+          const distToRay = this.raycaster.ray.distanceToPoint(_vecA);
+          const along = _vecB.copy(_vecA).sub(origin).dot(rayDir);
+          if (along > 0 && distToRay < target.radius && along < minDist) {
+            minDist = along;
+            hitTarget = target;
+          }
+        }
+
+        const impactPoint = hitTarget
+          ? origin.clone().addScaledVector(rayDir, minDist)
+          : origin.clone().addScaledVector(rayDir, 18);
+        if (!hitTarget) impactPoint.y = Math.max(0.08, impactPoint.y);
+
+        if (spec.splashRadius && p === 0) {
+          // Rocket launcher splash blast shockwave!
+          this.vfx.spawnShockwave(impactPoint, 0xff5a1f, spec.splashRadius);
+          this.vfx.spawnImpactSparks(impactPoint, 0xff8a3d, 24);
+          this.targets.forEach((t) => {
+            if (!t.alive) return;
+            if (t.group.position.distanceTo(impactPoint) <= spec.splashRadius!) {
+              anyHit = true;
+              totalDmg += spec.damage;
+              this.damageTarget(t, 3, t.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)));
+            }
+          });
+        } else if (hitTarget) {
+          anyHit = true;
+          totalDmg += spec.damage;
+          const droneHits = Math.max(1, Math.round(spec.damage / 26));
+          this.damageTarget(hitTarget, droneHits, impactPoint);
+        } else if (p < 2) {
+          this.vfx.spawnImpactSparks(impactPoint, spec.muzzleColor ?? 0xfbbf24, 6);
         }
       }
 
-      if (hitTarget) {
-        this.damageTarget(hitTarget, 1, _vecC.copy(origin).addScaledVector(_forward, minDist));
-        this.playHud.lastDamageDealt = 24;
-      } else {
-        const impact = _vecC.copy(origin).addScaledVector(_forward, 18);
-        impact.y = Math.max(0.08, impact.y);
-        this.vfx.spawnImpactSparks(impact, 0xfbbf24, 8);
+      if (anyHit) {
+        this.playHud.lastDamageDealt = totalDmg;
+      }
+
+      // Auto-reload right after firing the last round in the magazine
+      if ((this.magAmmoMap[this.weaponId] ?? 0) === 0 && (this.reserveAmmoMap[this.weaponId] ?? 0) > 0) {
+        this.triggerReload();
       }
     }
     this.emitState();
@@ -2059,16 +2254,22 @@ export class ShooterSceneManager {
   }
 
   public triggerReload(): void {
-    // Transition guard: NEVER allow reload mid-jump, mid-death, or unarmed!
+    // Transition guard: NEVER allow reload mid-jump, mid-death, or unarmed/melee!
     if (this.isDeadState || !this.playerGrounded || this.weaponClass !== 'firearm') return;
-    if (this.reloadTimer > 0 || this.playHud.ammo >= this.playHud.maxAmmo) return;
-    this.reloadTimer = 1.05;
+    const spec = WEAPON_SPECS[this.weaponId];
+    const curMag = this.magAmmoMap[this.weaponId] ?? 0;
+    const curRes = this.reserveAmmoMap[this.weaponId] ?? 0;
+    if (this.reloadTimer > 0 || curMag >= spec.maxAmmo || curRes <= 0) return;
+
+    this.reloadDurationTotal = Math.max(0.5, spec.reloadDuration);
+    this.reloadTimer = this.reloadDurationTotal;
     this.playHud.reloading = true;
+    this.playHud.reloadProgress = 0;
     this.playHud.stateName = 'weapon_reload';
-    this.playHud.activeAction = 'إعادة تعبئة';
-    this.audio.playReload();
+    this.playHud.activeAction = `تلقيم: ${spec.shortAr}`;
+    this.audio.playReload(this.weaponId);
     if (this.activePreset === 'desert_warrior') {
-      this.playClipById('proc_reload', 0.1, true, 1.0);
+      this.playClipById('proc_reload', 0.1, true, 1.25 / this.reloadDurationTotal);
     }
     this.emitState();
   }
@@ -2122,12 +2323,39 @@ export class ShooterSceneManager {
   }
 
   private updatePlayMode(dt: number): void {
-    // Cooldowns & combo/counter windows
+    // Timed back-holster ↔ hand weapon swap transition
+    if (this.weaponSwapTimer > 0) {
+      this.weaponSwapTimer -= dt;
+      if (this.weaponSwapTimer <= 0) {
+        this.weaponSwapTimer = 0;
+        this.playHud.weaponSwitching = false;
+        if (this.pendingSwapWeaponId !== null) {
+          const nextId = this.pendingSwapWeaponId;
+          this.pendingSwapWeaponId = null;
+          this.applyLoadoutImmediate(nextId);
+        }
+        this.emitState();
+      }
+    }
+
+    // Per-weapon reload progress & real reserve magazine refill
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
+      this.playHud.reloadProgress = THREE.MathUtils.clamp(
+        1 - this.reloadTimer / Math.max(0.01, this.reloadDurationTotal),
+        0,
+        1,
+      );
       if (this.reloadTimer <= 0) {
-        this.playHud.ammo = this.playHud.maxAmmo;
+        this.reloadTimer = 0;
+        const spec = WEAPON_SPECS[this.weaponId];
+        const needed = spec.maxAmmo - (this.magAmmoMap[this.weaponId] ?? 0);
+        const take = Math.min(needed, this.reserveAmmoMap[this.weaponId] ?? 0);
+        this.magAmmoMap[this.weaponId] = (this.magAmmoMap[this.weaponId] ?? 0) + take;
+        this.reserveAmmoMap[this.weaponId] = Math.max(0, (this.reserveAmmoMap[this.weaponId] ?? 0) - take);
         this.playHud.reloading = false;
+        this.playHud.reloadProgress = 0;
+        this.syncAmmoHud();
         this.emitState();
       }
     }
@@ -2384,9 +2612,34 @@ export class ShooterSceneManager {
       }
     }
 
-    // Smooth over-the-shoulder third-person chase camera (tighter zoom when aiming!)
-    const camDist = this.virtualAim ? 3.1 : 4.6;
-    const camHeight = (this.virtualAim ? 1.72 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
+    // Smooth over-the-shoulder third-person chase camera (per-weapon ADS zoom FOV!)
+    const activeSpec = WEAPON_SPECS[this.weaponId];
+    const targetFov = this.virtualAim && this.weaponClass === 'firearm' ? activeSpec.zoomFov : 52;
+    if (Math.abs(this.camera.fov - targetFov) > 0.15) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 11, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Smooth enemy-facing barrel alignment when aiming or firing any firearm!
+    if (this.weaponRig && this.weaponClass === 'firearm' && !this.isDeadState && this.reloadTimer <= 0) {
+      const shouldAlign =
+        this.virtualAim ||
+        this.virtualFireHold ||
+        this.shootCooldown > 0 ||
+        this.playHud.stateName === 'weapon_fire' ||
+        this.playHud.stateName === 'gunplay';
+      if (shouldAlign) {
+        _forward
+          .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+          .normalize();
+        this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
+      } else {
+        this.weaponRig.alignActiveWeaponToward(_forward, 0);
+      }
+    }
+
+    const camDist = this.virtualAim ? (this.weaponId === 'sniper' ? 2.45 : 3.1) : 4.6;
+    const camHeight = (this.virtualAim ? 1.66 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
     _camGoalTarget.set(this.playerPos.x, this.playerPos.y + (this.virtualCrawl ? 0.72 : this.virtualCrouch ? 1.08 : 1.38), this.playerPos.z);
     _camGoalPos.set(
       this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist,
@@ -2544,11 +2797,23 @@ export class ShooterSceneManager {
       } else if (e.code === 'KeyR') {
         this.triggerReload();
       } else if (e.code === 'Digit1') {
-        this.setWeaponClass('unarmed');
+        this.selectWeapon('assault_rifle');
       } else if (e.code === 'Digit2') {
-        this.setWeaponClass('firearm');
+        this.selectWeapon('bullpup');
       } else if (e.code === 'Digit3') {
-        this.setWeaponClass('melee');
+        this.selectWeapon('sniper');
+      } else if (e.code === 'Digit4') {
+        this.selectWeapon('shotgun');
+      } else if (e.code === 'Digit5') {
+        this.selectWeapon('smg');
+      } else if (e.code === 'Digit6') {
+        this.selectWeapon('pistol');
+      } else if (e.code === 'Digit7') {
+        this.selectWeapon('launcher');
+      } else if (e.code === 'Digit8') {
+        this.selectWeapon('knife');
+      } else if (e.code === 'Digit9') {
+        this.selectWeapon('unarmed');
       }
     }
   };
@@ -2612,9 +2877,13 @@ export class ShooterSceneManager {
       character: this.charInfo,
       activePreset: this.activePreset,
       weaponClass: this.weaponClass,
+      weaponId: this.weaponId,
+      backWeaponId: this.backWeaponId,
+      weaponsLoadedCount: this.weaponRig ? this.weaponRig.loadedCount : 0,
       customWeaponNames: this.weaponRig
         ? { ...this.weaponRig.customWeaponNames }
         : { firearm: null, melee: null },
+      loadedAudioSlots: this.audio.getLoadedSlotNames(),
       poseReport: this.poseReport ? { ...this.poseReport } : null,
       clips: this.clipRecords.map((r) => ({ ...r.item })),
       animManifest: this.animManifest,

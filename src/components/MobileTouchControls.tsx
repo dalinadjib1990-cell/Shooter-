@@ -10,11 +10,13 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import type { PlayHudState, WeaponClass } from '../types';
+import { WEAPON_ORDER, WEAPON_SPECS, type PlayHudState, type WeaponClass, type WeaponId } from '../types';
 
 interface MobileTouchControlsProps {
   hud: PlayHudState;
   weaponClass: WeaponClass;
+  weaponId: WeaponId;
+  onSelectWeapon: (id: WeaponId) => void;
   onMove: (x: number, y: number) => void;
   onSprint: (active: boolean) => void;
   onCrouch: (active: boolean) => void;
@@ -38,6 +40,8 @@ interface MobileTouchControlsProps {
 export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   hud,
   weaponClass,
+  weaponId,
+  onSelectWeapon,
   onMove,
   onSprint,
   onCrouch,
@@ -207,7 +211,39 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       </div>
 
       {/* RIGHT CLUSTER: Context-Aware Full Combat Controls */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2">
+      <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 max-w-[66vw]">
+        {/* Compact 8-weapon + unarmed switcher strip */}
+        <div
+          dir="rtl"
+          className="flex items-center gap-1 overflow-x-auto max-w-full bg-[rgba(14,18,26,0.9)] border border-white/12 rounded-xl px-1.5 py-1 studio-scroll"
+        >
+          {WEAPON_ORDER.map((id) => {
+            const sp = WEAPON_SPECS[id];
+            const isActive = weaponId === id;
+            const onBack = hud.backWeaponId === id && !isActive;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectWeapon(id);
+                }}
+                className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors border ${
+                  isActive
+                    ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                    : onBack
+                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                      : 'bg-white/5 border-transparent text-slate-300 hover:bg-white/12'
+                }`}
+              >
+                {sp.shortAr}
+                {onBack ? ' ⌂' : ''}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Top utility row: Switch Weapon, Breakdance, Block, Dodge */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
@@ -217,9 +253,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             aria-label="تبديل السلاح"
           >
             <Repeat className="w-3.5 h-3.5" />
-            <span>
-              {weaponClass === 'unarmed' ? 'يدوي' : weaponClass === 'firearm' ? 'ناري' : 'سيف'}
-            </span>
+            <span>{WEAPON_SPECS[weaponId].shortAr}</span>
           </button>
 
           <button
@@ -333,7 +367,9 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 aria-label="إعادة تعبئة"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">تعبئة</span>
+                <span className="leading-none mt-0.5 text-[9px] tabular-nums">
+                  {hud.reloading ? `${Math.round(hud.reloadProgress * 100)}%` : 'تعبئة'}
+                </span>
               </button>
 
               <button

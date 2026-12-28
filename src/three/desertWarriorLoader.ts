@@ -10,6 +10,7 @@ export interface DesertWarriorCharacterResult {
   info: CharacterInfo;
   restHipsPosition: THREE.Vector3;
   rightHandBone: THREE.Object3D | null;
+  spine2Bone: THREE.Object3D | null;
 }
 
 interface RawAnimJson {
@@ -153,6 +154,11 @@ export async function loadDesertWarriorCharacter(
     model.getObjectByName('mixamorigRightHand') ??
     rig.canonicalToBone.get('RightHand')?.bone ??
     null;
+  const spine2Bone =
+    model.getObjectByName('mixamorigSpine2') ??
+    rig.canonicalToBone.get('UpperChest')?.bone ??
+    rig.canonicalToBone.get('Chest')?.bone ??
+    null;
 
   const info: CharacterInfo = {
     name: 'محارب الصحراء (Black Sentinel)',
@@ -182,6 +188,7 @@ export async function loadDesertWarriorCharacter(
     info,
     restHipsPosition,
     rightHandBone,
+    spine2Bone,
   };
 }
 
