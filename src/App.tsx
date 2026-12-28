@@ -130,14 +130,14 @@ export default function App() {
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Minimal Top Bar (no backdrop-blur over WebGL, clean 3-zone layout) */}
-      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-4 px-5 py-3.5 pointer-events-none">
+      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-3 pointer-events-none">
         {/* Zone 1: Single-line Brand Wordmark */}
-        <div className="pointer-events-auto flex items-center gap-3">
-          <span className="font-display text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
+        <div className="pointer-events-auto flex items-center gap-2 min-w-0">
+          <span className="font-display text-base sm:text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
             SHOOTER <span className="text-amber-500">3D</span>
           </span>
           {snapshot && (
-            <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap truncate max-w-[200px]">
+            <span className="hidden md:inline text-xs text-slate-400 whitespace-nowrap truncate max-w-[200px]">
               {snapshot.character.name}
             </span>
           )}
@@ -145,11 +145,11 @@ export default function App() {
 
         {/* Zone 2: Clean Mode Switcher */}
         {snapshot && (
-          <div className="pointer-events-auto flex items-center gap-1 p-1 bg-[rgba(14,18,26,0.9)] border border-white/10 rounded-xl">
+          <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-1 bg-[rgba(14,18,26,0.92)] border border-white/10 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => managerRef.current?.setMode('studio')}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 snapshot.mode === 'studio'
                   ? 'bg-amber-500 text-[#0c0f14]'
                   : 'text-slate-300 hover:text-white'
@@ -160,14 +160,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => managerRef.current?.setMode('play')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 snapshot.mode === 'play'
                   ? 'bg-amber-500 text-[#0c0f14]'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
               <Gamepad2 className="w-3.5 h-3.5" />
-              <span>تجربة اللعب</span>
+              <span>اللعب</span>
             </button>
           </div>
         )}
@@ -177,10 +177,12 @@ export default function App() {
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.9)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="تصدير Unity"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Code2 className="w-3.5 h-3.5 text-amber-400" />
-            <span>تصدير Unity</span>
+            <span className="hidden sm:inline">تصدير Unity</span>
+            <span className="sm:hidden">Unity</span>
           </button>
         </div>
       </header>
@@ -216,14 +218,14 @@ export default function App() {
         </>
       )}
 
-      {/* Subtle Toast Notice / Error */}
-      {snapshot && (snapshot.lastError || snapshot.lastNotice) && (
-        <div className="fixed top-16 right-5 z-30 max-w-sm">
+      {/* Subtle Toast Notice / Error (never overlaps loading banner) */}
+      {snapshot && !snapshot.loadingLabel && (snapshot.lastError || snapshot.lastNotice) && (
+        <div className="fixed top-16 inset-x-3 sm:inset-x-auto sm:right-5 z-30 sm:max-w-sm">
           <div
             className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs shadow-xl ${
               snapshot.lastError
                 ? 'bg-[#2a1215] border-red-500/40 text-red-100'
-                : 'bg-[rgba(14,18,26,0.92)] border-white/12 text-slate-200'
+                : 'bg-[rgba(14,18,26,0.94)] border-white/12 text-slate-200'
             }`}
           >
             {snapshot.lastError ? (
@@ -258,10 +260,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Non-blocking Loading Banner while processing large 3D character */}
+      {/* Centered Loading Indicator while Hitem3d sniper model loads */}
       {snapshot?.loadingLabel && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[rgba(14,18,26,0.94)] border border-amber-500/40 text-xs font-semibold text-amber-200 shadow-xl whitespace-nowrap">
-          {snapshot.loadingLabel}
+        <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none px-4">
+          <div className="px-5 py-3 rounded-xl bg-[rgba(14,18,26,0.95)] border border-amber-500/45 text-xs sm:text-sm font-semibold text-amber-200 shadow-2xl text-center">
+            {snapshot.loadingLabel}
+          </div>
         </div>
       )}
 

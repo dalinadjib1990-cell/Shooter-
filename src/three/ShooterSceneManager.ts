@@ -107,7 +107,22 @@ export class ShooterSceneManager {
   private charWrapper: THREE.Group | null = null;
   private charModel: THREE.Group | null = null;
   private charRig: RigSnapshot | null = null;
-  private charInfo!: CharacterInfo;
+  private charInfo: CharacterInfo = {
+    name: 'Hitem3d_sniper',
+    source: 'uploaded',
+    format: 'GLB',
+    meshCount: 0,
+    triangleCount: 0,
+    boneCount: 0,
+    hasSkeleton: false,
+    heightMeters: 1.82,
+    originalBounds: { x: 0, y: 0, z: 0 },
+    scaleFactorApplied: 1,
+    mappedBones: [],
+    allBoneNames: [],
+    embeddedClipCount: 0,
+    warnings: [],
+  };
   private poseReport: PoseReport | null = null;
   private poseData: InternalPoseData | null = null;
   private autoRigged = false;
@@ -335,9 +350,6 @@ export class ShooterSceneManager {
     // Add VFX system
     this.scene.add(this.vfx.group);
 
-    // Show procedural tactical soldier immediately while loading user's uploaded sniper character
-    this.loadDefaultCharacter();
-
     // Bind events
     this.bindEvents();
 
@@ -348,10 +360,11 @@ export class ShooterSceneManager {
 
     // Start frame-paced render loop
     this.pacer = createFramePacer(this.renderer.getContext(), this.isSoftwareGl);
+    this.loadingLabel = 'جاري تحميل شخصيتك (Hitem3d القناص)...';
     this.emitState();
     this.pacer.schedule(this.tick);
 
-    // Automatically load the user's real sniper character (Hitem3d_30MB.glb) + Walk With Rifle.fbx!
+    // Load user's fast optimized sniper character (1.1 MB, 40k tris) + Walk With Rifle.fbx directly!
     void this.loadUserUploadedSniperPack();
   }
 
@@ -540,12 +553,13 @@ export class ShooterSceneManager {
   public async loadUserUploadedSniperPack(): Promise<void> {
     this.loadingLabel = 'جاري تحميل شخصيتك (القناص) وقراءة وضعية المشي...';
     this.lastError = null;
+    this.lastNotice = null;
     this.emitState();
 
     try {
       const loaded = await loadCharacterFromUrl(
-        '/models/Hitem3d_30MB.glb',
-        'Hitem3d_30MB.glb',
+        '/models/Hitem3d_sniper.glb',
+        'Hitem3d_sniper.glb',
         this.doubleSided,
         this.maxAnisotropy,
         1.82,
@@ -653,6 +667,10 @@ export class ShooterSceneManager {
     } catch (err) {
       this.loadingLabel = null;
       this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل ملف القناص.';
+      // Fall back to default soldier only if the sniper GLB failed to load
+      if (!this.charModel) {
+        this.loadDefaultCharacter();
+      }
       this.emitState();
     }
   }

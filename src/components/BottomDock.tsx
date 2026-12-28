@@ -111,8 +111,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       }`}
     >
       {/* Top Collapse Handle + Tabs */}
-      <div className="flex items-end justify-between gap-3 px-2">
-        <div className="flex items-center gap-1 bg-[rgba(14,18,26,0.94)] border border-white/10 border-b-0 rounded-t-xl px-1.5 pt-1.5 pb-1">
+      <div className="flex items-end justify-between gap-2 px-1 sm:px-2">
+        <div className="flex items-center gap-1 bg-[rgba(14,18,26,0.94)] border border-white/10 border-b-0 rounded-t-xl px-1 pt-1.5 pb-1 min-w-0">
           {snapshot.mode === 'studio' ? (
             <>
               <button
@@ -121,13 +121,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   setActiveTab('character');
                   if (collapsed) onToggleCollapsed();
                 }}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   currentTab === 'character'
                     ? 'bg-amber-500 text-[#0c0f14]'
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
-                الشخصية والمنظور
+                الشخصية
               </button>
               <button
                 type="button"
@@ -135,13 +135,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   setActiveTab('animations');
                   if (collapsed) onToggleCollapsed();
                 }}
-                className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   currentTab === 'animations'
                     ? 'bg-amber-500 text-[#0c0f14]'
                     : 'text-slate-300 hover:text-white hover:bg-white/5'
                 }`}
               >
-                الحركات والتكييف ({snapshot.clips.length})
+                الحركات ({snapshot.clips.length})
               </button>
             </>
           ) : (
@@ -150,9 +150,9 @@ export const BottomDock: React.FC<BottomDockProps> = ({
               onClick={() => {
                 if (collapsed) onToggleCollapsed();
               }}
-              className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 text-[#0c0f14] whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-amber-500 text-[#0c0f14] whitespace-nowrap shrink-0"
             >
-              إعدادات اللعب والمؤثرات
+              إعدادات اللعب
             </button>
           )}
         </div>
@@ -161,20 +161,20 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           type="button"
           onClick={onToggleCollapsed}
           aria-label={collapsed ? 'إظهار لوحة التحكم' : 'إخفاء لوحة التحكم'}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[rgba(14,18,26,0.94)] border border-white/10 border-b-0 rounded-t-xl text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold bg-[rgba(14,18,26,0.94)] border border-white/10 border-b-0 rounded-t-xl text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          <span>{collapsed ? 'إظهار التحكم' : 'إخفاء التحكم'}</span>
+          <span>{collapsed ? 'إظهار' : 'إخفاء'}</span>
         </button>
       </div>
 
       {/* Main Dock Panel (solid semi-opaque surface, NO backdrop-blur over WebGL) */}
-      <div className="bg-[rgba(14,18,26,0.94)] border border-white/10 rounded-b-xl rounded-tl-xl shadow-2xl px-4 py-3">
+      <div className="bg-[rgba(14,18,26,0.94)] border border-white/10 rounded-b-xl rounded-tl-xl shadow-2xl px-3 sm:px-4 py-3">
         {currentTab === 'character' && (
           <div className="space-y-3">
             {/* Row 1: Upload / Reset + Integrity Info + Facing */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onImportCharacter}
@@ -183,7 +183,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                   <Upload className="w-3.5 h-3.5" />
                   <span>إدخال شخصية 3D</span>
                 </button>
-                {snapshot.character.name !== 'Hitem3d_30MB' && (
+                {!snapshot.character.name.includes('Hitem3d') && (
                   <button
                     type="button"
                     onClick={onLoadSniper}

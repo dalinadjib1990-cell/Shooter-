@@ -193,10 +193,16 @@ function detectPoseFromGeometry(
   const rightFlankLow = avgRegion(pos, minY, H, (x, ny, z) => ny < 0.25 && x < torsoX - 0.13 * H && z > torsoZ + 0.14 * H);
   const leftFlankLow = avgRegion(pos, minY, H, (x, ny, z) => ny < 0.25 && x > torsoX + 0.13 * H && z > torsoZ + 0.14 * H);
 
+  const vTotal = pos.count;
+  const minWeaponVerts = Math.max(18, Math.round(vTotal * 0.008));
+  const minFootVerts = Math.max(20, Math.round(vTotal * 0.01));
+  const minKneeVerts = Math.max(12, Math.round(vTotal * 0.005));
+  const minShoulderVerts = Math.max(10, Math.round(vTotal * 0.004));
+
   let weaponSide: -1 | 0 | 1 = 0;
-  if (rightFlankLow.count > 200 && rightFlankLow.count >= leftFlankLow.count) {
+  if (rightFlankLow.count > minWeaponVerts && rightFlankLow.count >= leftFlankLow.count) {
     weaponSide = -1; // character's right side (-X when facing +Z)
-  } else if (leftFlankLow.count > 200) {
+  } else if (leftFlankLow.count > minWeaponVerts) {
     weaponSide = 1;
   }
 
@@ -217,7 +223,7 @@ function detectPoseFromGeometry(
   let rKnee: THREE.Vector3;
   let frontLeg: 'left' | 'right' | 'neutral' = 'neutral';
 
-  if (fwdFoot.count > 300 && backFoot.count > 300 && fwdFoot.avg.z - backFoot.avg.z > 0.18 * H) {
+  if (fwdFoot.count > minFootVerts && backFoot.count > minFootVerts && fwdFoot.avg.z - backFoot.avg.z > 0.18 * H) {
     // Clear walking stride pose! Determine left (+X) vs right (-X)
     const fwdIsLeft = fwdFoot.avg.x >= backFoot.avg.x;
     frontLeg = fwdIsLeft ? 'left' : 'right';
@@ -227,10 +233,10 @@ function detectPoseFromGeometry(
 
     const fAnk = new THREE.Vector3(fwdFoot.avg.x, minY + 0.065 * H, fwdFoot.avg.z - 0.03 * H);
     const bAnk = new THREE.Vector3(backFoot.avg.x, minY + 0.065 * H, backFoot.avg.z + 0.02 * H);
-    const fKn = fwdKnee.count > 100
+    const fKn = fwdKnee.count > minKneeVerts
       ? new THREE.Vector3(fwdKnee.avg.x, minY + 0.29 * H, fwdKnee.avg.z)
       : new THREE.Vector3(fAnk.x, minY + 0.29 * H, (hipsPos.z + fAnk.z) * 0.52);
-    const bKn = backKnee.count > 100
+    const bKn = backKnee.count > minKneeVerts
       ? new THREE.Vector3(backKnee.avg.x, minY + 0.29 * H, backKnee.avg.z)
       : new THREE.Vector3(bAnk.x, minY + 0.29 * H, (hipsPos.z + bAnk.z) * 0.52);
 
@@ -249,10 +255,10 @@ function detectPoseFromGeometry(
     // Neutral / side-by-side pose fallback
     const leftFoot = avgRegion(pos, minY, H, (x, ny, z) => ny < 0.13 && x >= torsoX && isNotWeaponSide(x, ny, z));
     const rightFoot = avgRegion(pos, minY, H, (x, ny, z) => ny < 0.13 && x < torsoX && isNotWeaponSide(x, ny, z));
-    lAnkle = leftFoot.count > 100
+    lAnkle = leftFoot.count > minKneeVerts
       ? new THREE.Vector3(leftFoot.avg.x, minY + 0.065 * H, leftFoot.avg.z)
       : new THREE.Vector3(torsoX + 0.075 * H, minY + 0.065 * H, torsoZ);
-    rAnkle = rightFoot.count > 100
+    rAnkle = rightFoot.count > minKneeVerts
       ? new THREE.Vector3(rightFoot.avg.x, minY + 0.065 * H, rightFoot.avg.z)
       : new THREE.Vector3(torsoX - 0.075 * H, minY + 0.065 * H, torsoZ);
     lKnee = new THREE.Vector3(lAnkle.x, minY + 0.29 * H, (hipsPos.z + lAnkle.z) * 0.5);
@@ -273,10 +279,10 @@ function detectPoseFromGeometry(
   // 4. Shoulders & Arms
   const lShReg = avgRegion(pos, minY, H, (x, ny, _z) => ny > 0.72 && ny < 0.80 && x > torsoX + 0.08 * H);
   const rShReg = avgRegion(pos, minY, H, (x, ny, _z) => ny > 0.72 && ny < 0.80 && x < torsoX - 0.08 * H);
-  const lShoulder = lShReg.count > 80
+  const lShoulder = lShReg.count > minShoulderVerts
     ? new THREE.Vector3(Math.min(torsoX + 0.15 * H, lShReg.avg.x), minY + 0.76 * H, lShReg.avg.z)
     : new THREE.Vector3(torsoX + 0.12 * H, minY + 0.76 * H, torsoZ);
-  const rShoulder = rShReg.count > 80
+  const rShoulder = rShReg.count > minShoulderVerts
     ? new THREE.Vector3(Math.max(torsoX - 0.15 * H, rShReg.avg.x), minY + 0.76 * H, rShReg.avg.z)
     : new THREE.Vector3(torsoX - 0.12 * H, minY + 0.76 * H, torsoZ);
 
