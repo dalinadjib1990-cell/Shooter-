@@ -242,29 +242,45 @@ export async function loadDesertWarriorAnimClip(
 
 /**
  * Generates clean procedural fallback clips on the Desert Warrior's Mixamo skeleton
- * ONLY for states where no dedicated FBX file was uploaded yet (Idle, Sprint, Crawl, Reload, Vault).
- * Uses gentle additive rotations around rest bones — zero scale or position distortion.
+ * ONLY for states where no dedicated FBX file was uploaded yet (Idle, Sprint, Crawl, Reload).
+ * ALWAYS multiplies delta rotations onto each bone's ACTUAL rest quaternion so bones with
+ * 180° rest orientations (like Mixamo LeftUpLeg/RightUpLeg) NEVER flip upside-down!
  */
 export function createDesertWarriorProceduralFallbacks(
   targetRig: RigSnapshot,
   restHipsPosition: THREE.Vector3,
 ): Array<{ id: string; name: string; slot: 'idle' | 'run' | 'walk' | 'custom'; clip: THREE.AnimationClip; note: string }> {
-  const q = (x: number, y: number, z: number): [number, number, number, number] => {
-    const euler = new THREE.Euler(x, y, z, 'XYZ');
-    const quat = new THREE.Quaternion().setFromEuler(euler);
-    return [quat.x, quat.y, quat.z, quat.w];
+  const restMap = new Map<string, THREE.Quaternion>();
+  for (const [name, data] of targetRig.bones.entries()) {
+    restMap.set(name, data.localQuat.clone());
+  }
+
+  const _delta = new THREE.Quaternion();
+  const _euler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _out = new THREE.Quaternion();
+
+  // Compute bone local quaternion = restQuat * deltaEuler (zero inversion!)
+  const relQ = (bone: string, rx: number, ry: number, rz: number): [number, number, number, number] => {
+    const rest = restMap.get(bone);
+    _euler.set(rx, ry, rz, 'XYZ');
+    _delta.setFromEuler(_euler);
+    if (rest) {
+      _out.copy(rest).multiply(_delta);
+    } else {
+      _out.copy(_delta);
+    }
+    return [_out.x, _out.y, _out.z, _out.w];
   };
-  const has = (name: string) => targetRig.allBoneNames.includes(name);
 
   const trackQ = (bone: string, times: number[], eulers: Array<[number, number, number]>) => {
-    if (!has(bone)) return null;
+    if (!restMap.has(bone)) return null;
     const values: number[] = [];
-    eulers.forEach(([x, y, z]) => values.push(...q(x, y, z)));
+    eulers.forEach(([x, y, z]) => values.push(...relQ(bone, x, y, z)));
     return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, values);
   };
 
   const trackHipY = (times: number[], offsets: number[]) => {
-    if (!has('mixamorigHips')) return null;
+    if (!restMap.has('mixamorigHips')) return null;
     const vals: number[] = [];
     offsets.forEach((dy) => vals.push(restHipsPosition.x, restHipsPosition.y + dy, restHipsPosition.z));
     return new THREE.VectorKeyframeTrack('mixamorigHips.position', times, vals);
@@ -272,41 +288,47 @@ export function createDesertWarriorProceduralFallbacks(
 
   const results: Array<{ id: string; name: string; slot: 'idle' | 'run' | 'walk' | 'custom'; clip: THREE.AnimationClip; note: string }> = [];
 
-  // 1) Tactical Combat Idle (fighting guard stance + subtle breathing)
+  // 1) Tactical Breathing Idle (verified upright stance facing +Z with relaxed arms down at sides)
+  const ti = [0, 1.3, 2.6];
   const idleTracks = [
-    trackHipY([0, 1.4, 2.8], [-3.5, -5.0, -3.5]),
-    trackQ('mixamorigSpine', [0, 1.4, 2.8], [[0.06, 0.08, 0], [0.09, 0.08, 0], [0.06, 0.08, 0]]),
-    trackQ('mixamorigSpine1', [0, 1.4, 2.8], [[0.04, 0.06, 0], [0.06, 0.06, 0], [0.04, 0.06, 0]]),
-    trackQ('mixamorigLeftArm', [0, 1.4, 2.8], [[0.35, 0.25, 1.15], [0.38, 0.25, 1.18], [0.35, 0.25, 1.15]]),
-    trackQ('mixamorigLeftForeArm', [0, 1.4, 2.8], [[0, -1.35, -0.35], [0, -1.42, -0.35], [0, -1.35, -0.35]]),
-    trackQ('mixamorigRightArm', [0, 1.4, 2.8], [[0.42, -0.22, -1.12], [0.46, -0.22, -1.15], [0.42, -0.22, -1.12]]),
-    trackQ('mixamorigRightForeArm', [0, 1.4, 2.8], [[0, 1.42, 0.35], [0, 1.48, 0.35], [0, 1.42, 0.35]]),
-    trackQ('mixamorigLeftUpLeg', [0, 1.4, 2.8], [[-0.12, 0.05, 0.06], [-0.15, 0.05, 0.06], [-0.12, 0.05, 0.06]]),
-    trackQ('mixamorigLeftLeg', [0, 1.4, 2.8], [[0.18, 0, 0], [0.22, 0, 0], [0.18, 0, 0]]),
-    trackQ('mixamorigRightUpLeg', [0, 1.4, 2.8], [[0.08, -0.05, -0.06], [0.11, -0.05, -0.06], [0.08, -0.05, -0.06]]),
-    trackQ('mixamorigRightLeg', [0, 1.4, 2.8], [[0.14, 0, 0], [0.18, 0, 0], [0.14, 0, 0]]),
+    trackHipY(ti, [0, -1.2, 0]),
+    trackQ('mixamorigSpine', ti, [[0.03, 0, 0], [0.06, 0, 0], [0.03, 0, 0]]),
+    trackQ('mixamorigSpine1', ti, [[0.02, 0, 0], [0.04, 0, 0], [0.02, 0, 0]]),
+    trackQ('mixamorigHead', ti, [[-0.03, 0.04, 0], [-0.05, -0.04, 0], [-0.03, 0.04, 0]]),
+    // Lower arms down beside hips (+X) with natural slight forward elbow bend (L:+Z, R:-Z)
+    trackQ('mixamorigLeftArm', ti, [[1.22, 0, 0.14], [1.2, 0, 0.16], [1.22, 0, 0.14]]),
+    trackQ('mixamorigLeftForeArm', ti, [[0, 0, 0.34], [0, 0, 0.4], [0, 0, 0.34]]),
+    trackQ('mixamorigRightArm', ti, [[1.22, 0, -0.14], [1.2, 0, -0.16], [1.22, 0, -0.14]]),
+    trackQ('mixamorigRightForeArm', ti, [[0, 0, -0.34], [0, 0, -0.4], [0, 0, -0.34]]),
+    // Slight athletic knee flex (thigh +X forward, knee -X backward)
+    trackQ('mixamorigLeftUpLeg', ti, [[0.08, 0.04, 0], [0.1, 0.04, 0], [0.08, 0.04, 0]]),
+    trackQ('mixamorigLeftLeg', ti, [[-0.1, 0, 0], [-0.14, 0, 0], [-0.1, 0, 0]]),
+    trackQ('mixamorigRightUpLeg', ti, [[0.05, -0.04, 0], [0.07, -0.04, 0], [0.05, -0.04, 0]]),
+    trackQ('mixamorigRightLeg', ti, [[-0.08, 0, 0], [-0.12, 0, 0], [-0.08, 0, 0]]),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_idle',
-    name: 'وقوف قتالي (تلقائي)',
+    name: 'وقوف تكتيكي (تلقائي)',
     slot: 'idle',
-    clip: new THREE.AnimationClip('proc_idle', 2.8, idleTracks),
-    note: 'حركة إجرائية بديلة (لا يوجد ملف FBX مستقل للوقوف)',
+    clip: new THREE.AnimationClip('proc_idle', 2.6, idleTracks),
+    note: 'حركة إجرائية بديلة (مُعايَرة على زوايا Mixamo الأصلية)',
   });
 
-  // 2) Sprint (energetic forward lean run cycle)
+  // 2) Sprint (energetic forward lean run cycle around actual rest bones)
   const ts = [0, 0.16, 0.32, 0.48, 0.64];
   const sprintTracks = [
-    trackHipY(ts, [-2, 4, -2, 4, -2]),
-    trackQ('mixamorigSpine', ts, [[0.32, -0.1, 0], [0.35, 0, 0], [0.32, 0.1, 0], [0.35, 0, 0], [0.32, -0.1, 0]]),
-    trackQ('mixamorigLeftUpLeg', ts, [[-0.85, 0, 0.04], [-0.1, 0, 0.04], [0.68, 0, 0.04], [-0.15, 0, 0.04], [-0.85, 0, 0.04]]),
-    trackQ('mixamorigLeftLeg', ts, [[0.35, 0, 0], [0.95, 0, 0], [0.45, 0, 0], [1.2, 0, 0], [0.35, 0, 0]]),
-    trackQ('mixamorigRightUpLeg', ts, [[0.68, 0, -0.04], [-0.15, 0, -0.04], [-0.85, 0, -0.04], [-0.1, 0, -0.04], [0.68, 0, -0.04]]),
-    trackQ('mixamorigRightLeg', ts, [[0.45, 0, 0], [1.2, 0, 0], [0.35, 0, 0], [0.95, 0, 0], [0.45, 0, 0]]),
-    trackQ('mixamorigLeftArm', ts, [[0.75, 0, 1.15], [0.1, 0, 1.2], [-0.65, 0, 1.15], [0.1, 0, 1.2], [0.75, 0, 1.15]]),
-    trackQ('mixamorigLeftForeArm', ts, [[0, -1.35, 0], [0, -1.35, 0], [0, -1.35, 0], [0, -1.35, 0], [0, -1.35, 0]]),
-    trackQ('mixamorigRightArm', ts, [[-0.65, 0, -1.15], [0.1, 0, -1.2], [0.75, 0, -1.15], [0.1, 0, -1.2], [-0.65, 0, -1.15]]),
-    trackQ('mixamorigRightForeArm', ts, [[0, 1.35, 0], [0, 1.35, 0], [0, 1.35, 0], [0, 1.35, 0], [0, 1.35, 0]]),
+    trackHipY(ts, [-1.5, 3.0, -1.5, 3.0, -1.5]),
+    trackQ('mixamorigSpine', ts, [[0.22, -0.08, 0], [0.25, 0, 0], [0.22, 0.08, 0], [0.25, 0, 0], [0.22, -0.08, 0]]),
+    trackQ('mixamorigNeck', ts, [[-0.14, 0, 0], [-0.14, 0, 0], [-0.14, 0, 0], [-0.14, 0, 0], [-0.14, 0, 0]]),
+    trackQ('mixamorigLeftUpLeg', ts, [[0.62, 0, 0], [0.08, 0, 0], [-0.52, 0, 0], [0.12, 0, 0], [0.62, 0, 0]]),
+    trackQ('mixamorigLeftLeg', ts, [[-0.28, 0, 0], [-0.88, 0, 0], [-0.36, 0, 0], [-1.05, 0, 0], [-0.28, 0, 0]]),
+    trackQ('mixamorigRightUpLeg', ts, [[-0.52, 0, 0], [0.12, 0, 0], [0.62, 0, 0], [0.08, 0, 0], [-0.52, 0, 0]]),
+    trackQ('mixamorigRightLeg', ts, [[-0.36, 0, 0], [-1.05, 0, 0], [-0.28, 0, 0], [-0.88, 0, 0], [-0.36, 0, 0]]),
+    // Arms down (+X), swinging forward/back (+Z/-Z), elbows bent forward (L:+Z, R:-Z)
+    trackQ('mixamorigLeftArm', ts, [[1.16, 0, -0.42], [1.18, 0, 0.08], [1.16, 0, 0.56], [1.18, 0, 0.08], [1.16, 0, -0.42]]),
+    trackQ('mixamorigLeftForeArm', ts, [[0, 0, 1.05], [0, 0, 1.15], [0, 0, 1.1], [0, 0, 1.15], [0, 0, 1.05]]),
+    trackQ('mixamorigRightArm', ts, [[1.16, 0, -0.56], [1.18, 0, -0.08], [1.16, 0, 0.42], [1.18, 0, -0.08], [1.16, 0, -0.56]]),
+    trackQ('mixamorigRightForeArm', ts, [[0, 0, -1.1], [0, 0, -1.15], [0, 0, -1.05], [0, 0, -1.15], [0, 0, -1.1]]),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_sprint',
@@ -316,38 +338,38 @@ export function createDesertWarriorProceduralFallbacks(
     note: 'حركة إجرائية بديلة (لا يوجد ملف FBX مستقل للجري)',
   });
 
-  // 3) Low Tactical Crawl
-  const tc = [0, 0.55, 1.1];
+  // 3) Low Tactical Crouch-Crawl (stays anatomically upright relative to Mixamo rest)
+  const tc = [0, 0.5, 1.0];
   const crawlTracks = [
-    trackHipY(tc, [-62, -60, -62]),
-    trackQ('mixamorigHips', tc, [[1.35, 0, 0.08], [1.35, 0, -0.08], [1.35, 0, 0.08]]),
-    trackQ('mixamorigNeck', tc, [[-0.65, 0, 0], [-0.62, 0, 0], [-0.65, 0, 0]]),
-    trackQ('mixamorigLeftArm', tc, [[-0.45, 0.2, 0.9], [0.25, 0.2, 0.9], [-0.45, 0.2, 0.9]]),
-    trackQ('mixamorigLeftForeArm', tc, [[0, -1.1, 0], [0, -0.7, 0], [0, -1.1, 0]]),
-    trackQ('mixamorigRightArm', tc, [[0.25, -0.2, -0.9], [-0.45, -0.2, -0.9], [0.25, -0.2, -0.9]]),
-    trackQ('mixamorigRightForeArm', tc, [[0, 0.7, 0], [0, 1.1, 0], [0, 0.7, 0]]),
-    trackQ('mixamorigLeftUpLeg', tc, [[-0.25, 0, 0.25], [-0.75, 0, 0.25], [-0.25, 0, 0.25]]),
-    trackQ('mixamorigLeftLeg', tc, [[0.45, 0, 0], [1.15, 0, 0], [0.45, 0, 0]]),
-    trackQ('mixamorigRightUpLeg', tc, [[-0.75, 0, -0.25], [-0.25, 0, -0.25], [-0.75, 0, -0.25]]),
-    trackQ('mixamorigRightLeg', tc, [[1.15, 0, 0], [0.45, 0, 0], [1.15, 0, 0]]),
+    trackHipY(tc, [-16, -14, -16]),
+    trackQ('mixamorigSpine', tc, [[0.58, -0.06, 0], [0.58, 0.06, 0], [0.58, -0.06, 0]]),
+    trackQ('mixamorigNeck', tc, [[-0.42, 0, 0], [-0.42, 0, 0], [-0.42, 0, 0]]),
+    trackQ('mixamorigLeftArm', tc, [[0.92, 0, 0.48], [0.92, 0, 0.14], [0.92, 0, 0.48]]),
+    trackQ('mixamorigLeftForeArm', tc, [[0, 0, 0.85], [0, 0, 0.68], [0, 0, 0.85]]),
+    trackQ('mixamorigRightArm', tc, [[0.92, 0, -0.14], [0.92, 0, -0.48], [0.92, 0, -0.14]]),
+    trackQ('mixamorigRightForeArm', tc, [[0, 0, -0.68], [0, 0, -0.85], [0, 0, -0.68]]),
+    trackQ('mixamorigLeftUpLeg', tc, [[0.82, 0, 0], [0.46, 0, 0], [0.82, 0, 0]]),
+    trackQ('mixamorigLeftLeg', tc, [[-1.12, 0, 0], [-0.74, 0, 0], [-1.12, 0, 0]]),
+    trackQ('mixamorigRightUpLeg', tc, [[0.46, 0, 0], [0.82, 0, 0], [0.46, 0, 0]]),
+    trackQ('mixamorigRightLeg', tc, [[-0.74, 0, 0], [-1.12, 0, 0], [-0.74, 0, 0]]),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_crawl',
-    name: 'زحف تكتيكي (تلقائي)',
+    name: 'زحف منخفض (تلقائي)',
     slot: 'walk',
-    clip: new THREE.AnimationClip('proc_crawl', 1.1, crawlTracks),
+    clip: new THREE.AnimationClip('proc_crawl', 1.0, crawlTracks),
     note: 'حركة إجرائية بديلة (لا يوجد ملف FBX للزحف)',
   });
 
   // 4) Tactical Weapon Reload
   const tr = [0, 0.35, 0.7, 1.05];
   const reloadTracks = [
-    trackHipY(tr, [-3, -4, -3.5, -3]),
-    trackQ('mixamorigSpine1', tr, [[0.05, 0.1, 0], [0.16, 0.15, -0.05], [0.12, 0.12, -0.03], [0.05, 0.1, 0]]),
-    trackQ('mixamorigRightArm', tr, [[0.4, -0.2, -1.05], [0.55, -0.35, -0.95], [0.48, -0.3, -1.0], [0.4, -0.2, -1.05]]),
-    trackQ('mixamorigRightForeArm', tr, [[0, 1.3, 0], [0, 1.4, 0], [0, 1.35, 0], [0, 1.3, 0]]),
-    trackQ('mixamorigLeftArm', tr, [[0.35, 0.3, 1.05], [0.85, 0.55, 0.75], [0.65, 0.45, 0.9], [0.35, 0.3, 1.05]]),
-    trackQ('mixamorigLeftForeArm', tr, [[0, -1.2, 0], [0, -1.65, 0], [0, -1.35, 0], [0, -1.2, 0]]),
+    trackHipY(tr, [0, -1.8, -1, 0]),
+    trackQ('mixamorigSpine1', tr, [[0.06, 0.08, 0], [0.14, 0.14, 0], [0.1, 0.1, 0], [0.06, 0.08, 0]]),
+    trackQ('mixamorigRightArm', tr, [[1.05, 0, -0.45], [0.95, 0, -0.58], [1.0, 0, -0.52], [1.05, 0, -0.45]]),
+    trackQ('mixamorigRightForeArm', tr, [[0, 0, -0.95], [0, 0, -1.08], [0, 0, -1.02], [0, 0, -0.95]]),
+    trackQ('mixamorigLeftArm', tr, [[1.05, 0, 0.52], [0.86, 0, 0.74], [0.96, 0, 0.62], [1.05, 0, 0.52]]),
+    trackQ('mixamorigLeftForeArm', tr, [[0, 0, 0.88], [0, 0, 1.25], [0, 0, 1.05], [0, 0, 0.88]]),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_reload',

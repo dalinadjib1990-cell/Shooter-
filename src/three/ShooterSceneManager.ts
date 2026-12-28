@@ -118,13 +118,14 @@ export class ShooterSceneManager {
   private charWrapper: THREE.Group | null = null;
   private charModel: THREE.Group | null = null;
   private charRig: RigSnapshot | null = null;
-  private activePreset: CharacterPresetId = 'desert_warrior';
+  private activePreset: CharacterPresetId = 'sniper';
+  private desertWarriorLoading = false;
   private weaponClass: WeaponClass = 'unarmed';
   private weaponRig: AttachedWeaponRig | null = null;
   private restHipsPosition = new THREE.Vector3(0, 12.8, 0);
   private animManifest: WarriorAnimManifestEntry[] = [];
   private charInfo: CharacterInfo = {
-    name: 'محارب الصحراء (Black Sentinel)',
+    name: 'Hitem3d_sniper',
     source: 'uploaded',
     format: 'GLB',
     meshCount: 0,
@@ -146,6 +147,7 @@ export class ShooterSceneManager {
   private skeletonHelper: THREE.SkeletonHelper | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private currentAction: THREE.AnimationAction | null = null;
+  private previousAction: THREE.AnimationAction | null = null;
   private clipRecords: StoredClipRecord[] = [];
   private activeClipId: string | null = null;
   private tempSourceObjects: THREE.Object3D[] = [];
@@ -413,12 +415,13 @@ export class ShooterSceneManager {
 
     // Start frame-paced render loop
     this.pacer = createFramePacer(this.renderer.getContext(), this.isSoftwareGl);
-    this.loadingLabel = 'جاري تحميل محارب الصحراء (Black Sentinel + PBR)...';
+    this.loadingLabel = 'جاري تحميل شخصيتك (القناص Hitem3d)...';
     this.emitState();
     this.pacer.schedule(this.tick);
 
-    // Boot directly into the textured, 34-bone Mixamo-rigged Desert Warrior!
-    void this.loadDesertWarriorPack();
+    // Boot Studio cleanly with the undistorted Hitem3d Sniper!
+    // Play Mode automatically switches to Desert Warrior with real Mixamo animations.
+    void this.loadUserUploadedSniperPack();
   }
 
   private buildArena(): void {
@@ -595,6 +598,7 @@ export class ShooterSceneManager {
       this.mixer = null;
     }
     this.currentAction = null;
+    this.previousAction = null;
     if (this.charWrapper) {
       this.scene.remove(this.charWrapper);
       disposeObject3D(this.charWrapper);
@@ -610,6 +614,8 @@ export class ShooterSceneManager {
   }
 
   public async loadDesertWarriorPack(): Promise<void> {
+    if (this.desertWarriorLoading) return;
+    this.desertWarriorLoading = true;
     this.loadingLabel = 'جاري تحميل محارب الصحراء والخامات الواقعية (1.8 MB)...';
     this.lastError = null;
     this.lastNotice = null;
@@ -623,6 +629,7 @@ export class ShooterSceneManager {
 
       if (this.disposed) {
         disposeObject3D(loaded.wrapper);
+        this.desertWarriorLoading = false;
         return;
       }
 
@@ -718,18 +725,44 @@ export class ShooterSceneManager {
       this.applyWireframe(this.showWireframe);
       this.applyFacingAndGround();
 
-      // Start with the crisp Capoeira / Jab Cross or Idle guard showcase
-      this.selectClip('proc_idle', 0.15);
-      this.setCameraPreset('iso');
+      if (this.mode === 'play' && this.charWrapper) {
+        this.charWrapper.position.copy(this.playerPos);
+        this.charWrapper.rotation.y = this.playerYaw;
+        this.selectClip('proc_idle', 0.08);
+      } else {
+        this.selectClip('proc_idle', 0.08);
+        this.setCameraPreset('iso');
+      }
 
       this.loadingLabel = null;
-      this.lastNotice = `تم تجهيز محارب الصحراء بنجاح (100% تطابق UV، 34 عظمة Mixamo، و${manifest.length} حركة حقيقية جاهزة للتحميل الفوري).`;
+      this.desertWarriorLoading = false;
+      this.lastNotice = `تم تجهيز محارب الصحراء (34 عظمة Mixamo، ${manifest.length} حركة حقيقية) — جاري تجهيز باقي الحركات للانتقال الفوري.`;
       this.emitState();
+
+      // Background-preload ALL remaining lightweight Mixamo JSON clips (batched) for 0ms instant switching!
+      const loadedSet = new Set(coreIds);
+      const remaining = this.clipRecords.filter(
+        (r) => r.manifestEntry && !r.activeClip && !loadedSet.has(r.item.id),
+      );
+      void this.preloadClipsInBackground(remaining);
     } catch (err) {
       this.loadingLabel = null;
+      this.desertWarriorLoading = false;
       this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل محارب الصحراء.';
       // Graceful fallback to sniper pack
       await this.loadUserUploadedSniperPack();
+    }
+  }
+
+  private async preloadClipsInBackground(records: StoredClipRecord[]): Promise<void> {
+    const batchSize = 6;
+    for (let i = 0; i < records.length; i += batchSize) {
+      if (this.disposed || this.activePreset !== 'desert_warrior') return;
+      const batch = records.slice(i, i + batchSize);
+      await Promise.all(batch.map((rec) => this.ensureClipLoaded(rec)));
+    }
+    if (!this.disposed && this.activePreset === 'desert_warrior') {
+      this.emitState();
     }
   }
 
@@ -1218,24 +1251,27 @@ export class ShooterSceneManager {
     this.emitState();
   }
 
-  public selectClip(clipId: string, fadeDuration = 0.22): void {
+  public selectClip(clipId: string, fadeDuration = 0.08): void {
     if (!this.mixer || !this.charRig) return;
     const rec = this.clipRecords.find((r) => r.item.id === clipId);
     if (!rec) return;
+
+    this.isPlaying = true;
 
     if (!rec.activeClip && rec.manifestEntry) {
       this.activeClipId = clipId;
       this.emitState();
       void this.ensureClipLoaded(rec).then((loadedClip) => {
         if (loadedClip && !this.disposed && this.activeClipId === clipId) {
-          this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed);
+          this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed, true);
           this.emitState();
         }
       });
       return;
     }
 
-    this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed);
+    // Hard switch on manual Studio selection so switching between ANY moves is 0ms instant & never stuck!
+    this.playLoadedRecord(rec, fadeDuration, false, this.playbackSpeed, true);
     this.emitState();
   }
 
@@ -1244,38 +1280,68 @@ export class ShooterSceneManager {
     fadeDuration: number,
     loopOnce: boolean,
     timeScale: number,
+    hardSwitch = false,
   ): boolean {
     if (!this.mixer || !rec.activeClip) return false;
     const nextAction = this.mixer.clipAction(rec.activeClip);
-    nextAction.reset();
-    nextAction.setEffectiveTimeScale(timeScale);
-    nextAction.setEffectiveWeight(1);
-    nextAction.loop = loopOnce ? THREE.LoopOnce : THREE.LoopRepeat;
-    nextAction.clampWhenFinished = loopOnce;
 
-    if (this.currentAction && this.currentAction !== nextAction) {
-      this.currentAction.crossFadeTo(nextAction, fadeDuration, false);
+    if (hardSwitch) {
+      // Stop & clear ALL stale actions immediately so transitions never hang or blend into the old move
+      this.mixer.stopAllAction();
+      this.previousAction = null;
+      nextAction.reset();
+      nextAction.enabled = true;
+      nextAction.paused = false;
+      nextAction.time = 0;
+      nextAction.setEffectiveTimeScale(timeScale);
+      nextAction.setEffectiveWeight(1);
+      nextAction.loop = loopOnce ? THREE.LoopOnce : THREE.LoopRepeat;
+      nextAction.clampWhenFinished = loopOnce;
+      nextAction.play();
+    } else {
+      if (this.previousAction && this.previousAction !== this.currentAction && this.previousAction !== nextAction) {
+        this.previousAction.stop();
+      }
+      nextAction.reset();
+      nextAction.enabled = true;
+      nextAction.paused = false;
+      nextAction.time = 0;
+      nextAction.setEffectiveTimeScale(timeScale);
+      nextAction.setEffectiveWeight(1);
+      nextAction.loop = loopOnce ? THREE.LoopOnce : THREE.LoopRepeat;
+      nextAction.clampWhenFinished = loopOnce;
+
+      if (this.currentAction && this.currentAction !== nextAction) {
+        this.currentAction.enabled = true;
+        this.currentAction.crossFadeTo(nextAction, Math.min(fadeDuration, 0.12), false);
+        this.previousAction = this.currentAction;
+      } else {
+        this.previousAction = null;
+      }
+      nextAction.play();
     }
-    nextAction.play();
+
     this.currentAction = nextAction;
     this.activeClipId = rec.item.id;
+    // Immediately evaluate one micro-step so the very next rendered frame shows the new move!
+    this.mixer.update(0.001);
     return true;
   }
 
-  private playClipById(clipId: string, fade = 0.14, loopOnce = true, timeScale = 1.0): boolean {
+  private playClipById(clipId: string, fade = 0.08, loopOnce = true, timeScale = 1.0): boolean {
     const rec = this.clipRecords.find((r) => r.item.id === clipId);
     if (!rec) return false;
     if (!rec.activeClip && rec.manifestEntry) {
       void this.ensureClipLoaded(rec).then((loaded) => {
         if (loaded && !this.disposed && this.activeClipId === clipId) {
-          this.playLoadedRecord(rec, fade, loopOnce, timeScale);
+          this.playLoadedRecord(rec, fade, loopOnce, timeScale, false);
         }
       });
       this.activeClipId = clipId;
       return true;
     }
     if (this.activeClipId === clipId && !loopOnce) return true;
-    return this.playLoadedRecord(rec, fade, loopOnce, timeScale);
+    return this.playLoadedRecord(rec, fade, loopOnce, timeScale, false);
   }
 
   private playSlotAction(slot: AnimationSlot, fade = 0.16, loopOnce = false): boolean {
@@ -1499,7 +1565,12 @@ export class ShooterSceneManager {
         this.charWrapper.position.set(0, 0, 0);
         this.charWrapper.rotation.set(0, 0, 0);
       }
-      this.playSlotAction('idle', 0.2);
+      // Play Mode always uses Desert Warrior with his real Mixamo animations!
+      if (this.activePreset !== 'desert_warrior') {
+        void this.loadDesertWarriorPack();
+      } else {
+        this.playSlotAction('idle', 0.1);
+      }
     } else {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;

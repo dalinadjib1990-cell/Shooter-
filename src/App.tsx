@@ -132,11 +132,11 @@ export default function App() {
       {/* Dedicated Isolated WebGL Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Minimal Top Bar (no backdrop-blur over WebGL, clean 3-zone layout) */}
-      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 py-3 pointer-events-none">
+      {/* Minimal Top Bar (no backdrop-blur over WebGL, zero clipping on mobile!) */}
+      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 sm:px-5 py-2.5 sm:py-3 pointer-events-none">
         {/* Zone 1: Single-line Brand Wordmark */}
-        <div className="pointer-events-auto flex items-center gap-2 min-w-0">
-          <span className="font-display text-base sm:text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0">
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          <span className="font-display text-sm sm:text-xl font-bold tracking-wide sm:tracking-wider text-white whitespace-nowrap shrink-0">
             SHOOTER <span className="text-amber-500">3D</span>
           </span>
           {snapshot && (
@@ -148,11 +148,11 @@ export default function App() {
 
         {/* Zone 2: Clean Mode Switcher */}
         {snapshot && (
-          <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-1 bg-[rgba(14,18,26,0.92)] border border-white/10 rounded-xl shrink-0">
+          <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 bg-[rgba(14,18,26,0.92)] border border-white/10 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => managerRef.current?.setMode('studio')}
-              className={`px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 snapshot.mode === 'studio'
                   ? 'bg-amber-500 text-[#0c0f14]'
                   : 'text-slate-300 hover:text-white'
@@ -163,7 +163,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => managerRef.current?.setMode('play')}
-              className={`flex items-center gap-1 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1 px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 snapshot.mode === 'play'
                   ? 'bg-amber-500 text-[#0c0f14]'
                   : 'text-slate-300 hover:text-white'
@@ -175,29 +175,29 @@ export default function App() {
           </div>
         )}
 
-        {/* Zone 3: Audit Report + Unity Export */}
-        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+        {/* Zone 3: Audit Report + Unity Export (compact icons on narrow phones so nothing clips!) */}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
           {snapshot && snapshot.animManifest.length > 0 && (
             <button
               type="button"
               onClick={() => setAuditOpen(true)}
-              aria-label="تقرير الأصول"
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label="فحص الأصول"
+              title="فحص الأصول"
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5 text-sky-400" />
               <span className="hidden sm:inline">فحص الأصول</span>
-              <span className="sm:hidden">الأصول</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setExportOpen(true)}
             aria-label="تصدير Unity"
-            className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="تصدير Unity"
+            className="flex items-center gap-1.5 px-2 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Code2 className="w-3.5 h-3.5 text-amber-400" />
             <span className="hidden sm:inline">تصدير Unity</span>
-            <span className="sm:hidden">Unity</span>
           </button>
         </div>
       </header>
