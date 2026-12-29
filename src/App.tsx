@@ -348,11 +348,9 @@ export default function App() {
                 setTouchSensitivity(s);
                 managerRef.current?.setTouchSensitivity(s);
               }}
-              onSelectWeapon={(id) => managerRef.current?.selectWeapon(id)}
               onMove={(x, y) => managerRef.current?.setVirtualMove(x, y)}
               onSprint={(a) => managerRef.current?.setVirtualSprint(a)}
               onCrouch={(a) => managerRef.current?.setVirtualCrouch(a)}
-              onCrawl={(a) => managerRef.current?.setVirtualCrawl(a)}
               onJump={() => managerRef.current?.triggerJump()}
               onDodge={() => managerRef.current?.triggerDodge()}
               onDefensePress={() => managerRef.current?.triggerDefenseTap()}
@@ -366,6 +364,31 @@ export default function App() {
               onAim={(a) => managerRef.current?.setVirtualAim(a)}
               onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
               onReload={() => managerRef.current?.triggerReload()}
+              onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
+              onToggleCombatMode={() => managerRef.current?.toggleCombatMode()}
+              onSpawnEnemy={(t, r, c) => void managerRef.current?.spawnTestEnemy(t, r, c)}
+              onResetSquad={() => void managerRef.current?.spawnDefaultEnemySquad()}
+              onDamageEnemy={() => managerRef.current?.damageNearestEnemy(35)}
+              onKillEnemy={() => managerRef.current?.killNearestEnemy()}
+              onClearEnemies={() => managerRef.current?.clearEnemies()}
+              gamepadBindings={
+                managerRef.current?.getGamepadBindings() ?? {
+                  fire: 7,
+                  aim: 6,
+                  jump: 0,
+                  reloadOrCrouch: 1,
+                  switchWeapon: 2,
+                  toggleMode: 3,
+                  secondary: 4,
+                  specialCombo: 5,
+                  sprint: 10,
+                  resetCam: 11,
+                }
+              }
+              gamepadDeadZone={managerRef.current?.getGamepadDeadZone() ?? 0.16}
+              onSetGamepadBinding={(a, idx) => managerRef.current?.setGamepadBinding(a, idx)}
+              onSetGamepadDeadZone={(dz) => managerRef.current?.setGamepadDeadZone(dz)}
+              onResetGamepadBindings={() => managerRef.current?.resetGamepadBindings()}
             />
           )}
         </>

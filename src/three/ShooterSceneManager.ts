@@ -33,6 +33,8 @@ import {
   type ArmBonesForIK,
 } from './weaponGripAndIK';
 import { ShooterAudio, type MeleeSfxKind } from './audio';
+import { EnemyManager, type EnemyArchetypeId, type EnemyCombatRole } from './enemySystem';
+import { GamepadController, type GamepadAction, type GamepadBindings } from './gamepadController';
 import {
   resetRigToRestPose,
   retargetAnimationClip,
@@ -270,6 +272,14 @@ export class ShooterSceneManager {
   private powerChargeHeld = false;
   private lastDefenseTapAt = 0;
   private touchSensitivity = 1.0;
+  private combatMode: 'unarmed' | 'armed' = 'unarmed';
+  private lastArmedWeaponId: WeaponId = 'assault_rifle';
+  private readonly enemyManager: EnemyManager;
+  private readonly gamepad: GamepadController;
+  private gamepadLookX = 0;
+  private gamepadLookY = 0;
+  private gamepadMoveX = 0;
+  private gamepadMoveY = 0;
   private activeStrike: {
     id: string;
     sfxKind: MeleeSfxKind;
@@ -324,6 +334,12 @@ export class ShooterSceneManager {
     powerCooldown: 0,
     dodgeIFrame: false,
     blockLevel: 'none',
+    combatMode: 'unarmed',
+    enemiesAlive: 0,
+    enemiesTotal: 0,
+    enemyLoading: false,
+    gamepadConnected: false,
+    gamepadName: '',
   };
 
   private createInitialMagAmmo(): Record<WeaponId, number> {
@@ -358,6 +374,40 @@ export class ShooterSceneManager {
     this.isSoftwareGl = detectSoftwareWebGL();
     this.audio.preloadDefaultAssets();
 
+    this.gamepad = new GamepadController((connected, name) => {
+      this.playHud.gamepadConnected = connected;
+      this.playHud.gamepadName = name;
+      if (!this.disposed) this.emitState();
+    });
+
+    this.scene = new THREE.Scene(); // pre-initialized below
+    this.enemyManager = new EnemyManager(this.scene, {
+      onEnemyShoot: (from, to, damage, isRobot) => {
+        if (this.mode !== 'play') return;
+        this.audio.playShoot(isRobot ? 'bullpup' : 'smg');
+        const dir = to.clone().sub(from).normalize();
+        this.vfx.triggerMuzzleFlash(from, dir);
+        // Only register damage if shot actually lands near player body
+        const distToPlayer = to.distanceTo(this.playerPos.clone().add(new THREE.Vector3(0, 1.25, 0)));
+        if (distToPlayer < 1.15) {
+          this.applyIncomingPlayerDamage(damage);
+        }
+      },
+      onEnemyMeleeHit: (damage, enemyPos) => {
+        if (this.mode !== 'play') return;
+        if (enemyPos.distanceTo(this.playerPos) <= 3.1) {
+          this.applyIncomingPlayerDamage(damage);
+        }
+      },
+      onEnemyDefeated: () => {
+        this.playHud.score += 150;
+        this.audio.playTargetDown();
+        this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+        this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+        this.emitState();
+      },
+    });
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
@@ -378,8 +428,7 @@ export class ShooterSceneManager {
     this.renderer.domElement.style.height = '100%';
     container.appendChild(this.renderer.domElement);
 
-    // Scene & Atmosphere
-    this.scene = new THREE.Scene();
+    // Scene & Atmosphere (this.scene initialized above before EnemyManager)
     this.scene.background = new THREE.Color(0x0c0f14);
     this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.032);
 
@@ -1667,6 +1716,13 @@ export class ShooterSceneManager {
       }
       // Subtle low-volume fight music in Play mode (user requested low volume)
       this.audio.startFightMusic();
+      // Spawn default squad of real soldiers & robot if none exist yet
+      if (this.enemyManager.enemies.length === 0 && !this.enemyManager.isLoading) {
+        void this.spawnDefaultEnemySquad();
+      }
+      this.playHud.combatMode = this.combatMode;
+      this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+      this.playHud.enemiesTotal = this.enemyManager.enemies.length;
     } else {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;
@@ -1685,6 +1741,132 @@ export class ShooterSceneManager {
       this.setCameraPreset('iso');
     }
     this.emitState();
+  }
+
+  // --- Dual Combat Mode Switch (Single Button: UNARMED ↔ ARMED) ---
+  public setCombatMode(mode: 'unarmed' | 'armed'): void {
+    if (this.combatMode === mode) return;
+    this.combatMode = mode;
+    this.playHud.combatMode = mode;
+    this.virtualBlock = false;
+    this.virtualAim = false;
+    this.virtualFireHold = false;
+    this.playHud.isBlocking = false;
+    this.playHud.isAiming = false;
+    this.combat.clearSpecialQueue();
+    this.actionLockTimer = 0;
+
+    if (mode === 'armed') {
+      const targetWeapon = WEAPON_SPECS[this.lastArmedWeaponId].weaponClass === 'firearm' ? this.lastArmedWeaponId : 'assault_rifle';
+      this.selectWeapon(targetWeapon);
+      this.playHud.activeAction = `وضع الأسلحة: ${WEAPON_SPECS[targetWeapon].shortAr}`;
+    } else {
+      if (WEAPON_SPECS[this.weaponId].weaponClass === 'firearm') {
+        this.lastArmedWeaponId = this.weaponId;
+      }
+      this.selectWeapon('unarmed');
+      this.playHud.activeAction = 'وضع القتال اليدوي';
+    }
+    this.emitState();
+  }
+
+  public toggleCombatMode(): void {
+    this.setCombatMode(this.combatMode === 'armed' ? 'unarmed' : 'armed');
+  }
+
+  // --- OTG Gamepad Settings Helpers ---
+  public getGamepadBindings(): GamepadBindings {
+    return { ...this.gamepad.bindings };
+  }
+
+  public setGamepadBinding(action: GamepadAction, buttonIndex: number): void {
+    this.gamepad.setBinding(action, buttonIndex);
+    this.emitState();
+  }
+
+  public setGamepadDeadZone(dz: number): void {
+    this.gamepad.setDeadZone(dz);
+  }
+
+  public getGamepadDeadZone(): number {
+    return this.gamepad.deadZone;
+  }
+
+  public resetGamepadBindings(): void {
+    this.gamepad.resetBindings();
+    this.emitState();
+  }
+
+  // --- Real Soldier & Robot Enemy Test Mode API ---
+  public async spawnDefaultEnemySquad(): Promise<void> {
+    this.playHud.enemyLoading = true;
+    this.emitState();
+    await this.enemyManager.spawnWaveDefault();
+    this.playHud.enemyLoading = false;
+    this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+    this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+    this.emitState();
+  }
+
+  public async spawnTestEnemy(archetype: EnemyArchetypeId, role: EnemyCombatRole, count = 1): Promise<void> {
+    this.playHud.enemyLoading = true;
+    this.emitState();
+    const baseDist = 6.5;
+    for (let i = 0; i < count; i++) {
+      const spreadAngle = (i - (count - 1) / 2) * 0.45;
+      const yaw = this.camOrbitYaw + Math.PI + spreadAngle;
+      const px = this.playerPos.x + Math.sin(yaw) * (baseDist + (i % 2) * 2.2);
+      const pz = this.playerPos.z + Math.cos(yaw) * (baseDist + (i % 2) * 2.2);
+      const clampedX = Math.max(-16, Math.min(16, px));
+      const clampedZ = Math.max(-16, Math.min(16, pz));
+      await this.enemyManager.spawnEnemy(archetype, new THREE.Vector3(clampedX, 0, clampedZ), role);
+    }
+    this.playHud.enemyLoading = false;
+    this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+    this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+    this.emitState();
+  }
+
+  public damageNearestEnemy(amount = 35): void {
+    const target = this.findNearestAliveEnemy();
+    if (!target) return;
+    const kb = target.group.position.clone().sub(this.playerPos);
+    kb.y = 0;
+    if (kb.lengthSq() > 0.001) kb.normalize();
+    this.enemyManager.damageEnemy(target, amount, kb, 3.0);
+    this.playHud.lastDamageDealt = amount;
+    this.audio.playMeleeImpact('heavy');
+    this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+    this.emitState();
+  }
+
+  public killNearestEnemy(): void {
+    const target = this.findNearestAliveEnemy();
+    if (!target) return;
+    this.enemyManager.damageEnemy(target, 9999, undefined, 0);
+    this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+    this.emitState();
+  }
+
+  public clearEnemies(): void {
+    this.enemyManager.clearAll();
+    this.playHud.enemiesAlive = 0;
+    this.playHud.enemiesTotal = 0;
+    this.emitState();
+  }
+
+  private findNearestAliveEnemy() {
+    let best = null;
+    let bestDist = Infinity;
+    for (const e of this.enemyManager.enemies) {
+      if (!e.alive) continue;
+      const d = e.group.position.distanceTo(this.playerPos);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
   }
 
   public setMusicVolume(volume: number): void {
@@ -1770,6 +1952,13 @@ export class ShooterSceneManager {
 
     this.weaponId = nextId;
     this.weaponClass = WEAPON_SPECS[nextId].weaponClass;
+    if (this.weaponClass === 'firearm') {
+      this.lastArmedWeaponId = nextId;
+      this.combatMode = 'armed';
+    } else if (nextId === 'unarmed') {
+      this.combatMode = 'unarmed';
+    }
+    this.playHud.combatMode = this.combatMode;
     this.weaponRig?.setLoadout(this.weaponId, this.backWeaponId);
     this.syncAmmoHud();
   }
@@ -2660,13 +2849,28 @@ export class ShooterSceneManager {
           }
         }
 
-        const impactPoint = hitTarget
-          ? origin.clone().addScaledVector(rayDir, minDist)
+        let hitEnemy = null as (typeof this.enemyManager.enemies)[number] | null;
+        let hitEnemyDist = Infinity;
+        for (const enemy of this.enemyManager.enemies) {
+          if (!enemy.alive) continue;
+          _vecA.copy(enemy.group.position);
+          _vecA.y += 1.05;
+          const distToRay = this.raycaster.ray.distanceToPoint(_vecA);
+          const along = _vecB.copy(_vecA).sub(origin).dot(rayDir);
+          if (along > 0 && distToRay < 0.72 && along < hitEnemyDist) {
+            hitEnemyDist = along;
+            hitEnemy = enemy;
+          }
+        }
+
+        const hitSomethingEnemyFirst = hitEnemy && hitEnemyDist <= minDist;
+        const hitDistance = hitSomethingEnemyFirst ? hitEnemyDist : minDist;
+        const impactPoint = (hitSomethingEnemyFirst || hitTarget)
+          ? origin.clone().addScaledVector(rayDir, hitDistance)
           : origin.clone().addScaledVector(rayDir, 18);
-        if (!hitTarget) impactPoint.y = Math.max(0.08, impactPoint.y);
+        if (!hitSomethingEnemyFirst && !hitTarget) impactPoint.y = Math.max(0.08, impactPoint.y);
 
         if (spec.splashRadius && p === 0) {
-          // Rocket launcher splash blast shockwave!
           this.vfx.spawnShockwave(impactPoint, 0xff5a1f, spec.splashRadius);
           this.vfx.spawnImpactSparks(impactPoint, 0xff8a3d, 24);
           this.targets.forEach((t) => {
@@ -2677,6 +2881,21 @@ export class ShooterSceneManager {
               this.damageTarget(t, 3, t.group.position.clone().add(new THREE.Vector3(0, 1.4, 0)));
             }
           });
+          this.enemyManager.enemies.forEach((en) => {
+            if (!en.alive) return;
+            if (en.group.position.distanceTo(impactPoint) <= spec.splashRadius!) {
+              anyHit = true;
+              totalDmg += spec.damage;
+              this.enemyManager.damageEnemy(en, spec.damage, rayDir, 5.0);
+            }
+          });
+        } else if (hitSomethingEnemyFirst && hitEnemy) {
+          anyHit = true;
+          totalDmg += spec.damage;
+          this.vfx.spawnImpactSparks(impactPoint, 0xff9b38, 12);
+          const killed = this.enemyManager.damageEnemy(hitEnemy, spec.damage, rayDir, 2.2);
+          if (!killed) this.audio.playHit(this.weaponId);
+          this.playHud.enemiesAlive = this.enemyManager.aliveCount;
         } else if (hitTarget) {
           anyHit = true;
           totalDmg += spec.damage;
@@ -2949,6 +3168,31 @@ export class ShooterSceneManager {
             }
           }
         }
+        // Also check real soldier & robot enemies in melee hitbox!
+        for (let i = 0; i < this.enemyManager.enemies.length; i++) {
+          const enemy = this.enemyManager.enemies[i];
+          const dedupKey = 10000 + enemy.id;
+          if (!enemy.alive || this.activeStrike.hitIds.has(dedupKey)) continue;
+          const dx = enemy.group.position.x - this.playerPos.x;
+          const dz = enemy.group.position.z - this.playerPos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= this.activeStrike.range) {
+            const dot = dist > 0.05 ? (dx * fx + dz * fz) / dist : 1.0;
+            if (dot >= this.activeStrike.arcDot) {
+              this.activeStrike.hitIds.add(dedupKey);
+              if (!this.activeStrike.impactSoundFired) {
+                this.activeStrike.impactSoundFired = true;
+                this.audio.playMeleeImpact(this.activeStrike.sfxKind);
+                this.camShake = Math.max(this.camShake, 0.14 + this.activeStrike.damage * 0.0022);
+              }
+              _vecB.set(dx / Math.max(0.05, dist), 0, dz / Math.max(0.05, dist));
+              this.vfx.spawnImpactSparks(enemy.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xff9b38, 12);
+              this.playHud.lastDamageDealt = this.activeStrike.damage;
+              this.enemyManager.damageEnemy(enemy, this.activeStrike.damage, _vecB, this.activeStrike.knockback);
+              this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+            }
+          }
+        }
       }
       if (norm >= 1.0) {
         this.activeStrike = null;
@@ -2956,9 +3200,44 @@ export class ShooterSceneManager {
     }
     this.syncCombatHud();
 
-    // Camera-relative movement input (Keyboard + Virtual Analog Joystick)
-    let inputForward = this.virtualMoveY;
-    let inputRight = this.virtualMoveX;
+    // Update real soldier & robot enemy AI every frame!
+    this.enemyManager.update(dt, this.playerPos, this.camera.position);
+
+    // Poll Android/Desktop OTG Gamepad API (works alongside Touch Controls simultaneously!)
+    const gp = this.gamepad.poll();
+    this.gamepadMoveX = gp.connected ? gp.moveX : 0;
+    this.gamepadMoveY = gp.connected ? gp.moveY : 0;
+    this.gamepadLookX = gp.connected ? gp.lookX : 0;
+    this.gamepadLookY = gp.connected ? gp.lookY : 0;
+    if (gp.connected) {
+      if (Math.abs(this.gamepadLookX) > 0.01 || Math.abs(this.gamepadLookY) > 0.01) {
+        this.camOrbitYaw -= this.gamepadLookX * dt * 2.5;
+        this.camOrbitPitch = THREE.MathUtils.clamp(this.camOrbitPitch + this.gamepadLookY * dt * 1.4, -0.1, 0.72);
+      }
+      if (gp.justPressed.sprint) this.setVirtualSprint(!this.virtualSprint);
+      if (gp.justPressed.jump) this.triggerJump();
+      if (gp.justPressed.switchWeapon) this.switchWeaponClass();
+      if (gp.justPressed.toggleMode) this.toggleCombatMode();
+      if (gp.justPressed.resetCam) this.camOrbitYaw = this.playerYaw + Math.PI;
+      if (this.combatMode === 'armed') {
+        if (gp.justPressed.reloadOrCrouch) this.triggerReload();
+        if (gp.justPressed.secondary) this.triggerDodge();
+        if (gp.justPressed.specialCombo) this.triggerGunplay();
+        if (gp.held.aim !== undefined && gp.held.aim !== this.virtualAim) this.setVirtualAim(Boolean(gp.held.aim));
+        if (gp.held.fire !== undefined && gp.held.fire !== this.virtualFireHold) this.setVirtualFireHold(Boolean(gp.held.fire));
+      } else {
+        if (gp.justPressed.reloadOrCrouch) this.setVirtualCrouch(!this.virtualCrouch);
+        if (gp.justPressed.secondary) this.triggerDodge();
+        if (gp.justPressed.specialCombo) this.triggerSpecialSequence();
+        if (gp.justPressed.aim) this.triggerDefenseTap();
+        if (gp.justReleased.aim) this.setVirtualBlock(false);
+        if (gp.justPressed.fire) this.triggerContextualAttack();
+      }
+    }
+
+    // Camera-relative movement input (Keyboard + Virtual Analog Joystick + OTG Gamepad)
+    let inputForward = this.virtualMoveY + this.gamepadMoveY;
+    let inputRight = this.virtualMoveX + this.gamepadMoveX;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
@@ -2972,6 +3251,13 @@ export class ShooterSceneManager {
     _moveDir.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
 
     const hasInput = !this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && _moveDir.lengthSq() > 0.01;
+    // BASE MOVEMENT FIX: never let a lingering combat pose trap walking once past cancel window!
+    if (hasInput && this.actionLockTimer > 0 && this.combat.activeMove && this.combat.canCancelIntoNext) {
+      this.actionLockTimer = 0;
+      this.combat.activeMove = null;
+      this.combat.clearSpecialQueue();
+      this.activeStrike = null;
+    }
     if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
       _moveDir.normalize();
@@ -3496,7 +3782,18 @@ export class ShooterSceneManager {
     window.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('webglcontextlost', this.onContextLost);
     dom.addEventListener('webglcontextrestored', this.onContextRestored);
+    window.addEventListener('blur', this.onWindowBlur);
   }
+
+  private readonly onWindowBlur = (): void => {
+    this.virtualBlock = false;
+    this.virtualFireHold = false;
+    this.virtualAim = false;
+    this.pointerDown = false;
+    this.playHud.isBlocking = false;
+    this.playHud.isAiming = false;
+    this.keys.clear();
+  };
 
   public getSnapshot(): SceneSnapshot {
     return {
@@ -3552,7 +3849,10 @@ export class ShooterSceneManager {
     window.removeEventListener('pointerup', this.onPointerUp);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
     dom.removeEventListener('webglcontextrestored', this.onContextRestored);
+    window.removeEventListener('blur', this.onWindowBlur);
 
+    this.enemyManager.dispose();
+    this.gamepad.dispose();
     this.clearActiveCharacter();
     this.tempSourceObjects.forEach((o) => disposeObject3D(o));
     this.tempSourceObjects = [];

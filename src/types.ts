@@ -358,6 +358,12 @@ export interface PlayHudState {
   powerCooldown?: number;
   dodgeIFrame?: boolean;
   blockLevel?: 'high' | 'low' | 'none';
+  combatMode?: 'unarmed' | 'armed';
+  enemiesAlive?: number;
+  enemiesTotal?: number;
+  enemyLoading?: boolean;
+  gamepadConnected?: boolean;
+  gamepadName?: string;
 }
 
 export interface PoseReport {

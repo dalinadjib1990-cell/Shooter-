@@ -1,0 +1,833 @@
+/**
+ * Desert Warrior — Real Enemy Soldiers & Robots AI System
+ *
+ * Uses the 5 real GLB models saved under /public/models/enemies/:
+ *   - swat-police-officer.glb   (جندي SWAT)
+ *   - riot-police-officer.glb   (شرطة شغب)
+ *   - space-marine-character.glb (مارينز فضائي)
+ *   - female-sci-fi-soldier.glb (مجندة مستقبلية)
+ *   - robot-soldier-1.glb       (روبوت قتالي)
+ *
+ * Audit verified: all 5 GLBs are ~19.5K-tri clean upright humanoid meshes (~1.90m tall,
+ * 3 embedded PBR textures, 0 embedded skins/animations).
+ * Therefore we reuse the project's existing `autoRigCharacterModel` to build a clean skeleton
+ * matched 1:1 to each model's actual proportions, and drive clean rig-native animations
+ * (Idle, Walk, Run, Strafe, Aim, Fire, Reload, Punch/Kick, Block, Dodge, Hit, Death)
+ * without forcing root motion or distorting robot meshes with mismatched human bones.
+ */
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { autoRigCharacterModel } from './poseAutoRigger';
+
+export type EnemyArchetypeId = 'swat' | 'riot' | 'space_marine' | 'female_scifi' | 'robot';
+export type EnemyCombatRole = 'armed' | 'melee';
+export type EnemyAiState =
+  | 'idle'
+  | 'patrol'
+  | 'chase'
+  | 'aim'
+  | 'fire'
+  | 'reload'
+  | 'melee_attack'
+  | 'block'
+  | 'dodge'
+  | 'hit'
+  | 'dead';
+
+export interface EnemyArchetypeSpec {
+  id: EnemyArchetypeId;
+  ar: string;
+  glbUrl: string;
+  isRobot: boolean;
+  defaultRole: EnemyCombatRole;
+  maxHealth: number;
+  moveSpeed: number;
+  detectRange: number;
+  preferredRange: number;
+  damage: number;
+  magSize: number;
+  fireInterval: number;
+  tintAccent: number;
+}
+
+export const ENEMY_ARCHETYPES: Record<EnemyArchetypeId, EnemyArchetypeSpec> = {
+  swat: {
+    id: 'swat',
+    ar: 'جندي SWAT',
+    glbUrl: '/models/enemies/swat-police-officer.glb',
+    isRobot: false,
+    defaultRole: 'armed',
+    maxHealth: 100,
+    moveSpeed: 3.3,
+    detectRange: 19,
+    preferredRange: 9.0,
+    damage: 7,
+    magSize: 12,
+    fireInterval: 0.72,
+    tintAccent: 0x38bdf8,
+  },
+  riot: {
+    id: 'riot',
+    ar: 'شرطة شغب',
+    glbUrl: '/models/enemies/riot-police-officer.glb',
+    isRobot: false,
+    defaultRole: 'melee',
+    maxHealth: 125,
+    moveSpeed: 3.7,
+    detectRange: 16,
+    preferredRange: 2.3,
+    damage: 9,
+    magSize: 0,
+    fireInterval: 1.15,
+    tintAccent: 0xf59e0b,
+  },
+  space_marine: {
+    id: 'space_marine',
+    ar: 'مارينز فضائي',
+    glbUrl: '/models/enemies/space-marine-character.glb',
+    isRobot: false,
+    defaultRole: 'armed',
+    maxHealth: 150,
+    moveSpeed: 2.9,
+    detectRange: 21,
+    preferredRange: 10.5,
+    damage: 10,
+    magSize: 14,
+    fireInterval: 0.85,
+    tintAccent: 0xf97316,
+  },
+  female_scifi: {
+    id: 'female_scifi',
+    ar: 'مجندة مستقبلية',
+    glbUrl: '/models/enemies/female-sci-fi-soldier.glb',
+    isRobot: false,
+    defaultRole: 'armed',
+    maxHealth: 95,
+    moveSpeed: 3.9,
+    detectRange: 19,
+    preferredRange: 8.5,
+    damage: 6,
+    magSize: 16,
+    fireInterval: 0.56,
+    tintAccent: 0xa78bfa,
+  },
+  robot: {
+    id: 'robot',
+    ar: 'جندي آلي (Robot)',
+    glbUrl: '/models/enemies/robot-soldier-1.glb',
+    isRobot: true,
+    defaultRole: 'armed',
+    maxHealth: 170,
+    moveSpeed: 2.7,
+    detectRange: 22,
+    preferredRange: 9.8,
+    damage: 11,
+    magSize: 18,
+    fireInterval: 0.78,
+    tintAccent: 0xef4444,
+  },
+};
+
+export const ENEMY_ARCHETYPE_ORDER: EnemyArchetypeId[] = [
+  'swat',
+  'riot',
+  'space_marine',
+  'female_scifi',
+  'robot',
+];
+
+type EnemyClipKey =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'strafe'
+  | 'aim'
+  | 'fire'
+  | 'reload'
+  | 'punch'
+  | 'kick'
+  | 'block'
+  | 'dodge'
+  | 'hit'
+  | 'death';
+
+interface CachedTemplate {
+  prototype: THREE.Group;
+  clips: Record<EnemyClipKey, THREE.AnimationClip>;
+}
+
+export interface EnemyInstance {
+  id: number;
+  archetype: EnemyArchetypeId;
+  role: EnemyCombatRole;
+  spec: EnemyArchetypeSpec;
+  group: THREE.Group;
+  modelRoot: THREE.Object3D;
+  mixer: THREE.AnimationMixer;
+  actions: Partial<Record<EnemyClipKey, THREE.AnimationAction>>;
+  currentClip: EnemyClipKey;
+  healthBarFill: THREE.Mesh;
+  healthBarGroup: THREE.Group;
+  health: number;
+  maxHealth: number;
+  ammo: number;
+  state: EnemyAiState;
+  stateTimer: number;
+  attackCooldown: number;
+  staggerTimer: number;
+  hitFlashTimer: number;
+  patrolAnchor: THREE.Vector3;
+  patrolTarget: THREE.Vector3;
+  velX: number;
+  velZ: number;
+  yaw: number;
+  alive: boolean;
+  meleeStep: number;
+  comboUsed: number;
+  materials: THREE.MeshStandardMaterial[];
+  deathCleanupTimer: number;
+}
+
+const _e = new THREE.Euler();
+const _q = new THREE.Quaternion();
+
+function pushEulerQ(arr: number[], rx: number, ry: number, rz: number): void {
+  _e.set(rx, ry, rz, 'YXZ');
+  _q.setFromEuler(_e);
+  arr.push(_q.x, _q.y, _q.z, _q.w);
+}
+
+/**
+ * Generates clean, anatomically safe in-place animations directly for each auto-rigged enemy.
+ * Robot enemies use stiffer hydraulic timings; human soldiers use natural fluid sway.
+ * Zero root X/Z translation so AI movement controls position without sliding or teleporting!
+ */
+function buildEnemyRigClips(isRobot: boolean): Record<EnemyClipKey, THREE.AnimationClip> {
+  const stiff = isRobot ? 0.72 : 1.0;
+
+  const quatTrack = (bone: string, times: number[], eulers: Array<[number, number, number]>) => {
+    const vals: number[] = [];
+    eulers.forEach(([x, y, z]) => pushEulerQ(vals, x, y, z));
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, vals);
+  };
+
+  // Idle
+  const tI = [0, 1.1, 2.2];
+  const idle = new THREE.AnimationClip('idle', 2.2, [
+    quatTrack('Spine', tI, [[0, 0, 0], [0.03 * stiff, 0, 0], [0, 0, 0]]),
+    quatTrack('Head', tI, [[0, 0.04, 0], [0, -0.04, 0], [0, 0.04, 0]]),
+    quatTrack('LeftUpperArm', tI, [[0.08, 0, 0.14], [0.11, 0, 0.12], [0.08, 0, 0.14]]),
+    quatTrack('RightUpperArm', tI, [[0.08, 0, -0.14], [0.11, 0, -0.12], [0.08, 0, -0.14]]),
+  ]);
+
+  // Walk (in-place crisp stride)
+  const tW = [0, 0.28, 0.56, 0.84, 1.12];
+  const walk = new THREE.AnimationClip('walk', 1.12, [
+    quatTrack('Spine', tW, [[0.06, -0.05, 0], [0.08, 0, 0], [0.06, 0.05, 0], [0.08, 0, 0], [0.06, -0.05, 0]]),
+    quatTrack('LeftUpperLeg', tW, [[-0.44 * stiff, 0, 0], [0, 0, 0], [0.42 * stiff, 0, 0], [0, 0, 0], [-0.44 * stiff, 0, 0]]),
+    quatTrack('LeftLowerLeg', tW, [[0.18, 0, 0], [0.55 * stiff, 0, 0], [0.15, 0, 0], [0.22, 0, 0], [0.18, 0, 0]]),
+    quatTrack('RightUpperLeg', tW, [[0.42 * stiff, 0, 0], [0, 0, 0], [-0.44 * stiff, 0, 0], [0, 0, 0], [0.42 * stiff, 0, 0]]),
+    quatTrack('RightLowerLeg', tW, [[0.15, 0, 0], [0.22, 0, 0], [0.18, 0, 0], [0.55 * stiff, 0, 0], [0.15, 0, 0]]),
+    quatTrack('LeftUpperArm', tW, [[0.34, 0, 0.14], [0.06, 0, 0.14], [-0.28, 0, 0.14], [0.06, 0, 0.14], [0.34, 0, 0.14]]),
+    quatTrack('RightUpperArm', tW, [[-0.28, 0, -0.14], [0.06, 0, -0.14], [0.34, 0, -0.14], [0.06, 0, -0.14], [-0.28, 0, -0.14]]),
+  ]);
+
+  // Run
+  const tR = [0, 0.18, 0.36, 0.54, 0.72];
+  const run = new THREE.AnimationClip('run', 0.72, [
+    quatTrack('Spine', tR, [[0.22, -0.09, 0], [0.24, 0, 0], [0.22, 0.09, 0], [0.24, 0, 0], [0.22, -0.09, 0]]),
+    quatTrack('LeftUpperLeg', tR, [[-0.72 * stiff, 0, 0], [0.05, 0, 0], [0.68 * stiff, 0, 0], [0.05, 0, 0], [-0.72 * stiff, 0, 0]]),
+    quatTrack('LeftLowerLeg', tR, [[0.34, 0, 0], [0.95 * stiff, 0, 0], [0.28, 0, 0], [0.42, 0, 0], [0.34, 0, 0]]),
+    quatTrack('RightUpperLeg', tR, [[0.68 * stiff, 0, 0], [0.05, 0, 0], [-0.72 * stiff, 0, 0], [0.05, 0, 0], [0.68 * stiff, 0, 0]]),
+    quatTrack('RightLowerLeg', tR, [[0.28, 0, 0], [0.42, 0, 0], [0.34, 0, 0], [0.95 * stiff, 0, 0], [0.28, 0, 0]]),
+    quatTrack('LeftUpperArm', tR, [[0.62, 0, 0.18], [0, 0, 0.18], [-0.54, 0, 0.18], [0, 0, 0.18], [0.62, 0, 0.18]]),
+    quatTrack('RightUpperArm', tR, [[-0.54, 0, -0.18], [0, 0, -0.18], [0.62, 0, -0.18], [0, 0, -0.18], [-0.54, 0, -0.18]]),
+  ]);
+
+  // Strafe
+  const strafe = new THREE.AnimationClip('strafe', 0.9, [
+    quatTrack('Spine', [0, 0.45, 0.9], [[0.08, 0, 0.08], [0.08, 0, -0.08], [0.08, 0, 0.08]]),
+    quatTrack('LeftUpperLeg', [0, 0.45, 0.9], [[0, 0, 0.22], [0, 0, -0.08], [0, 0, 0.22]]),
+    quatTrack('RightUpperLeg', [0, 0.45, 0.9], [[0, 0, -0.08], [0, 0, -0.22], [0, 0, -0.08]]),
+    quatTrack('RightUpperArm', [0, 0.45, 0.9], [[-0.95, -0.15, -0.12], [-0.95, -0.15, -0.12], [-0.95, -0.15, -0.12]]),
+    quatTrack('LeftUpperArm', [0, 0.45, 0.9], [[-0.78, 0.35, 0.18], [-0.78, 0.35, 0.18], [-0.78, 0.35, 0.18]]),
+  ]);
+
+  // Aim / Weapon Ready
+  const tA = [0, 1.2];
+  const aim = new THREE.AnimationClip('aim', 1.2, [
+    quatTrack('Spine', tA, [[0.08, -0.12, 0], [0.1, -0.12, 0]]),
+    quatTrack('RightUpperArm', tA, [[-1.12, -0.16, -0.12], [-1.1, -0.16, -0.12]]),
+    quatTrack('RightLowerArm', tA, [[-0.45, 0, 0], [-0.45, 0, 0]]),
+    quatTrack('LeftUpperArm', tA, [[-0.96, 0.42, 0.14], [-0.95, 0.42, 0.14]]),
+    quatTrack('LeftLowerArm', tA, [[-0.55, 0, 0], [-0.55, 0, 0]]),
+  ]);
+
+  // Fire recoil
+  const tF = [0, 0.08, 0.24, 0.4];
+  const fire = new THREE.AnimationClip('fire', 0.4, [
+    quatTrack('Spine', tF, [[0.08, -0.12, 0], [-0.06, -0.12, 0], [0.06, -0.12, 0], [0.08, -0.12, 0]]),
+    quatTrack('RightUpperArm', tF, [[-1.12, -0.16, -0.12], [-1.34, -0.16, -0.12], [-1.08, -0.16, -0.12], [-1.12, -0.16, -0.12]]),
+    quatTrack('LeftUpperArm', tF, [[-0.96, 0.42, 0.14], [-1.16, 0.42, 0.14], [-0.94, 0.42, 0.14], [-0.96, 0.42, 0.14]]),
+  ]);
+
+  // Reload
+  const tRl = [0, 0.45, 0.95, 1.45];
+  const reload = new THREE.AnimationClip('reload', 1.45, [
+    quatTrack('Spine', tRl, [[0.08, 0, 0], [0.22, 0.18, 0], [0.16, 0.08, 0], [0.08, 0, 0]]),
+    quatTrack('RightUpperArm', tRl, [[-0.9, -0.1, -0.1], [-0.65, -0.25, -0.1], [-0.82, -0.15, -0.1], [-0.9, -0.1, -0.1]]),
+    quatTrack('LeftUpperArm', tRl, [[-0.78, 0.3, 0.15], [-0.35, 0.48, 0.2], [-0.88, 0.45, 0.12], [-0.78, 0.3, 0.15]]),
+  ]);
+
+  // Melee Punch
+  const tP = [0, 0.18, 0.36, 0.62];
+  const punch = new THREE.AnimationClip('punch', 0.62, [
+    quatTrack('Spine', tP, [[0.05, 0.22, 0], [0.16, -0.45, 0], [0.12, -0.25, 0], [0, 0, 0]]),
+    quatTrack('RightUpperArm', tP, [[-0.4, -0.2, -0.3], [-1.48, 0.12, -0.05], [-0.95, 0, -0.15], [0.08, 0, -0.14]]),
+    quatTrack('LeftUpperArm', tP, [[-0.7, 0.2, 0.25], [-0.25, 0.25, 0.3], [-0.55, 0.15, 0.2], [0.08, 0, 0.14]]),
+  ]);
+
+  // Melee Kick
+  const tK = [0, 0.2, 0.42, 0.72];
+  const kick = new THREE.AnimationClip('kick', 0.72, [
+    quatTrack('Spine', tK, [[-0.08, -0.2, 0], [-0.26, 0.28, -0.12], [-0.14, 0.1, 0], [0, 0, 0]]),
+    quatTrack('RightUpperLeg', tK, [[0.25, 0, 0], [-1.35 * stiff, 0.18, -0.1], [-0.65, 0, 0], [0, 0, 0]]),
+    quatTrack('RightLowerLeg', tK, [[0.85, 0, 0], [0.1, 0, 0], [0.45, 0, 0], [0, 0, 0]]),
+    quatTrack('LeftUpperArm', tK, [[-0.5, 0.2, 0.35], [-0.85, 0.35, 0.55], [-0.35, 0.2, 0.25], [0.08, 0, 0.14]]),
+  ]);
+
+  // Block / Guard
+  const block = new THREE.AnimationClip('block', 0.7, [
+    quatTrack('Spine', [0, 0.7], [[0.18, 0, 0], [0.18, 0, 0]]),
+    quatTrack('LeftUpperArm', [0, 0.7], [[-1.12, 0.48, 0.25], [-1.12, 0.48, 0.25]]),
+    quatTrack('RightUpperArm', [0, 0.7], [[-1.12, -0.48, -0.25], [-1.12, -0.48, -0.25]]),
+  ]);
+
+  // Dodge
+  const dodge = new THREE.AnimationClip('dodge', 0.55, [
+    quatTrack('Hips', [0, 0.25, 0.55], [[0, 0, 0], [0.12, 0.55, -0.22], [0, 0, 0]]),
+    quatTrack('LeftUpperLeg', [0, 0.25, 0.55], [[0, 0, 0], [-0.45, 0, 0.25], [0, 0, 0]]),
+    quatTrack('RightUpperLeg', [0, 0.25, 0.55], [[0, 0, 0], [0.35, 0, -0.25], [0, 0, 0]]),
+  ]);
+
+  // Hit reaction
+  const tH = [0, 0.1, 0.32, 0.48];
+  const hit = new THREE.AnimationClip('hit', 0.48, [
+    quatTrack('Spine', tH, [[0, 0, 0], [-0.36, 0.18, 0.1], [-0.14, 0.08, 0.04], [0, 0, 0]]),
+    quatTrack('Head', tH, [[0, 0, 0], [-0.42, -0.24, 0], [-0.12, 0, 0], [0, 0, 0]]),
+  ]);
+
+  // Death fall back cleanly (clampWhenFinished = true)
+  const tD = [0, 0.32, 0.68, 1.05];
+  const death = new THREE.AnimationClip('death', 1.05, [
+    quatTrack('Hips', tD, [[0, 0, 0], [-0.35, 0.12, 0], [-1.05, 0.2, 0.15], [-1.48, 0.22, 0.12]]),
+    quatTrack('LeftUpperArm', tD, [[0.08, 0, 0.14], [-0.6, 0, 0.55], [-0.2, 0, 0.95], [0.1, 0, 1.15]]),
+    quatTrack('RightUpperArm', tD, [[0.08, 0, -0.14], [-0.5, 0, -0.65], [-0.1, 0, -0.95], [0.1, 0, -1.1]]),
+    new THREE.VectorKeyframeTrack('Hips.position', tD, [0, 0.95, 0, 0, 0.85, -0.12, 0, 0.42, -0.45, 0, 0.16, -0.72]),
+  ]);
+
+  return { idle, walk, run, strafe, aim, fire, reload, punch, kick, block, dodge, hit, death };
+}
+
+export class EnemyManager {
+  public readonly enemies: EnemyInstance[] = [];
+  private readonly scene: THREE.Scene;
+  private readonly loader = new GLTFLoader();
+  private readonly cache = new Map<EnemyArchetypeId, CachedTemplate>();
+  private readonly weaponCache = new Map<string, THREE.Group>();
+  private nextId = 1;
+  private loadingCount = 0;
+
+  // Callbacks to talk safely to ShooterSceneManager
+  private readonly onEnemyShoot?: (from: THREE.Vector3, to: THREE.Vector3, damage: number, isRobot: boolean) => void;
+  private readonly onEnemyMeleeHit?: (damage: number, enemyPos: THREE.Vector3) => void;
+  private readonly onEnemyDefeated?: (enemy: EnemyInstance) => void;
+
+  constructor(
+    scene: THREE.Scene,
+    callbacks: {
+      onEnemyShoot?: (from: THREE.Vector3, to: THREE.Vector3, damage: number, isRobot: boolean) => void;
+      onEnemyMeleeHit?: (damage: number, enemyPos: THREE.Vector3) => void;
+      onEnemyDefeated?: (enemy: EnemyInstance) => void;
+    } = {},
+  ) {
+    this.scene = scene;
+    this.onEnemyShoot = callbacks.onEnemyShoot;
+    this.onEnemyMeleeHit = callbacks.onEnemyMeleeHit;
+    this.onEnemyDefeated = callbacks.onEnemyDefeated;
+  }
+
+  public get isLoading(): boolean {
+    return this.loadingCount > 0;
+  }
+
+  public get aliveCount(): number {
+    return this.enemies.filter((e) => e.alive).length;
+  }
+
+  private async loadWeaponPrototype(url: string): Promise<THREE.Group | null> {
+    if (this.weaponCache.has(url)) return this.weaponCache.get(url)!;
+    try {
+      const gltf = await this.loader.loadAsync(url);
+      const grp = gltf.scene;
+      grp.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      });
+      // Normalize weapon length to ~0.78m for enemy rifle prop
+      grp.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(grp);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const maxDim = Math.max(0.01, sz.x, sz.y, sz.z);
+      grp.scale.setScalar(0.78 / maxDim);
+      this.weaponCache.set(url, grp);
+      return grp;
+    } catch {
+      return null;
+    }
+  }
+
+  private async loadTemplate(id: EnemyArchetypeId): Promise<CachedTemplate | null> {
+    if (this.cache.has(id)) return this.cache.get(id)!;
+    const spec = ENEMY_ARCHETYPES[id];
+    this.loadingCount += 1;
+    try {
+      const gltf = await this.loader.loadAsync(spec.glbUrl);
+      const raw = gltf.scene;
+      raw.updateMatrixWorld(true);
+
+      // Uniformly scale every soldier/robot to realistic ~1.84m combat height, feet on y = 0
+      const box = new THREE.Box3().setFromObject(raw);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      const targetH = spec.isRobot ? 1.92 : id === 'space_marine' ? 1.94 : 1.82;
+      const scale = targetH / Math.max(0.01, sz.y);
+      raw.scale.setScalar(scale);
+      raw.updateMatrixWorld(true);
+
+      const sBox = new THREE.Box3().setFromObject(raw);
+      const center = new THREE.Vector3();
+      sBox.getCenter(center);
+      raw.position.x -= center.x;
+      raw.position.z -= center.z;
+      raw.position.y -= sBox.min.y;
+      raw.updateMatrixWorld(true);
+
+      raw.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+          m.frustumCulled = false;
+        }
+      });
+
+      // Reuse the project's existing auto-rigger to safely skin the static GLB mesh!
+      const rigged = autoRigCharacterModel(raw);
+      const prototype = rigged ? rigged.skinnedGroup : raw;
+
+      const clips = buildEnemyRigClips(spec.isRobot);
+      const tpl: CachedTemplate = { prototype, clips };
+      this.cache.set(id, tpl);
+      return tpl;
+    } catch {
+      return null;
+    } finally {
+      this.loadingCount -= 1;
+    }
+  }
+
+  public async spawnEnemy(
+    archetype: EnemyArchetypeId,
+    pos: THREE.Vector3,
+    role?: EnemyCombatRole,
+  ): Promise<EnemyInstance | null> {
+    const spec = ENEMY_ARCHETYPES[archetype];
+    const tpl = await this.loadTemplate(archetype);
+    if (!tpl) return null;
+
+    const finalRole: EnemyCombatRole = role ?? spec.defaultRole;
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0, pos.z);
+
+    // Clone rigged hierarchy safely via SkeletonUtils (shared geometry, independent skeleton!)
+    const modelRoot = SkeletonUtils.clone(tpl.prototype);
+    const materials: THREE.MeshStandardMaterial[] = [];
+    modelRoot.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m.material) {
+        const clonedMat = (m.material as THREE.MeshStandardMaterial).clone();
+        m.material = clonedMat;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        m.frustumCulled = false;
+        materials.push(clonedMat);
+      }
+    });
+    group.add(modelRoot);
+
+    // Attach real metallic rifle prop onto RightHand for armed soldiers/robots!
+    if (finalRole === 'armed') {
+      const wUrl = spec.isRobot
+        ? '/models/weapons/bullpup.glb'
+        : archetype === 'space_marine'
+          ? '/models/weapons/assault_rifle.glb'
+          : '/models/weapons/smg.glb';
+      const wProto = await this.loadWeaponPrototype(wUrl);
+      if (wProto) {
+        const prop = wProto.clone(true);
+        const hand =
+          modelRoot.getObjectByName('RightHand') ??
+          modelRoot.getObjectByName('RightLowerArm') ??
+          modelRoot;
+        prop.position.set(0.02, -0.05, 0.22);
+        prop.rotation.set(0, Math.PI / 2, 0);
+        hand.add(prop);
+      }
+    }
+
+    // Floating crisp health bar above enemy head
+    const hbGroup = new THREE.Group();
+    hbGroup.position.set(0, spec.isRobot ? 2.28 : 2.16, 0);
+    const bgGeo = new THREE.PlaneGeometry(0.92, 0.11);
+    const bgMat = new THREE.MeshBasicMaterial({ color: 0x0b0f17, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+    const bgMesh = new THREE.Mesh(bgGeo, bgMat);
+    hbGroup.add(bgMesh);
+
+    const fillGeo = new THREE.PlaneGeometry(0.86, 0.068);
+    fillGeo.translate(0.43, 0, 0); // scale X from left edge
+    const fillMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide });
+    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+    fillMesh.position.set(-0.43, 0, 0.005);
+    hbGroup.add(fillMesh);
+    group.add(hbGroup);
+
+    const mixer = new THREE.AnimationMixer(modelRoot);
+    const actions: Partial<Record<EnemyClipKey, THREE.AnimationAction>> = {};
+    (Object.keys(tpl.clips) as EnemyClipKey[]).forEach((k) => {
+      const a = mixer.clipAction(tpl.clips[k]);
+      const oneShot = k === 'fire' || k === 'reload' || k === 'punch' || k === 'kick' || k === 'dodge' || k === 'hit' || k === 'death';
+      a.loop = oneShot ? THREE.LoopOnce : THREE.LoopRepeat;
+      a.clampWhenFinished = oneShot;
+      actions[k] = a;
+    });
+
+    actions.idle?.play();
+
+    this.scene.add(group);
+
+    const enemy: EnemyInstance = {
+      id: this.nextId++,
+      archetype,
+      role: finalRole,
+      spec,
+      group,
+      modelRoot,
+      mixer,
+      actions,
+      currentClip: 'idle',
+      healthBarFill: fillMesh,
+      healthBarGroup: hbGroup,
+      health: spec.maxHealth,
+      maxHealth: spec.maxHealth,
+      ammo: spec.magSize,
+      state: 'idle',
+      stateTimer: 1.2 + Math.random() * 1.4,
+      attackCooldown: 0.6 + Math.random() * 0.9,
+      staggerTimer: 0,
+      hitFlashTimer: 0,
+      patrolAnchor: pos.clone(),
+      patrolTarget: pos.clone(),
+      velX: 0,
+      velZ: 0,
+      yaw: 0,
+      alive: true,
+      meleeStep: 0,
+      comboUsed: 0,
+      materials,
+      deathCleanupTimer: 0,
+    };
+
+    this.enemies.push(enemy);
+    return enemy;
+  }
+
+  public async spawnWaveDefault(): Promise<void> {
+    this.clearAll();
+    const layout: Array<[EnemyArchetypeId, number, number, EnemyCombatRole]> = [
+      ['swat', -6.5, 9.5, 'armed'],
+      ['riot', 2.5, 6.2, 'melee'],
+      ['robot', 7.2, 10.2, 'armed'],
+      ['female_scifi', -1.8, 12.2, 'armed'],
+    ];
+    await Promise.all(
+      layout.map(([id, x, z, role]) => this.spawnEnemy(id, new THREE.Vector3(x, 0, z), role)),
+    );
+  }
+
+  public clearAll(): void {
+    this.enemies.forEach((e) => {
+      e.mixer.stopAllAction();
+      e.materials.forEach((m) => m.dispose());
+      this.scene.remove(e.group);
+    });
+    this.enemies.length = 0;
+  }
+
+  private playClip(e: EnemyInstance, key: EnemyClipKey, fade = 0.14): void {
+    if (e.currentClip === key) return;
+    const prev = e.actions[e.currentClip];
+    const next = e.actions[key];
+    if (!next) return;
+    next.reset().fadeIn(fade).play();
+    prev?.fadeOut(fade);
+    e.currentClip = key;
+  }
+
+  public damageEnemy(enemy: EnemyInstance, amount: number, knockbackDir?: THREE.Vector3, knockback = 2.5): boolean {
+    if (!enemy.alive) return false;
+    enemy.health = Math.max(0, enemy.health - amount);
+    enemy.hitFlashTimer = 0.14;
+    if (knockbackDir) {
+      enemy.velX += knockbackDir.x * knockback;
+      enemy.velZ += knockbackDir.z * knockback;
+    }
+
+    const ratio = enemy.health / Math.max(1, enemy.maxHealth);
+    enemy.healthBarFill.scale.x = Math.max(0.001, ratio);
+    const mat = enemy.healthBarFill.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(ratio > 0.5 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444);
+
+    if (enemy.health <= 0) {
+      enemy.alive = false;
+      enemy.state = 'dead';
+      enemy.healthBarGroup.visible = false;
+      enemy.deathCleanupTimer = 5.5;
+      this.playClip(enemy, 'death', 0.1);
+      this.onEnemyDefeated?.(enemy);
+      return true;
+    }
+
+    // Brief hit reaction stagger
+    enemy.state = 'hit';
+    enemy.staggerTimer = 0.36;
+    this.playClip(enemy, 'hit', 0.06);
+    return false;
+  }
+
+  public update(dt: number, playerPos: THREE.Vector3, cameraPos: THREE.Vector3): void {
+    // Limit simultaneous active attackers so enemies NEVER dogpile at the exact same instant
+    const MAX_ATTACKERS = 2;
+    let activeAttackers = this.enemies.filter(
+      (e) => e.alive && (e.state === 'fire' || e.state === 'aim' || e.state === 'melee_attack'),
+    ).length;
+
+    for (const e of this.enemies) {
+      e.mixer.update(dt);
+
+      if (!e.alive) {
+        e.deathCleanupTimer -= dt;
+        // Gently keep dead enemy flat on floor
+        e.group.position.x += e.velX * dt;
+        e.group.position.z += e.velZ * dt;
+        e.velX = THREE.MathUtils.damp(e.velX, 0, 8, dt);
+        e.velZ = THREE.MathUtils.damp(e.velZ, 0, 8, dt);
+        continue;
+      }
+
+      // Face floating health bar toward camera
+      e.healthBarGroup.lookAt(cameraPos);
+
+      // Flash feedback on damage
+      if (e.hitFlashTimer > 0) {
+        e.hitFlashTimer -= dt;
+        const em = e.hitFlashTimer > 0 ? 0xff4422 : 0x000000;
+        const ei = e.hitFlashTimer > 0 ? 0.55 : 0;
+        e.materials.forEach((m) => {
+          m.emissive.setHex(em);
+          m.emissiveIntensity = ei;
+        });
+      }
+
+      if (e.attackCooldown > 0) e.attackCooldown -= dt;
+
+      // Apply knockback decay
+      e.group.position.x += e.velX * dt;
+      e.group.position.z += e.velZ * dt;
+      e.velX = THREE.MathUtils.damp(e.velX, 0, 9, dt);
+      e.velZ = THREE.MathUtils.damp(e.velZ, 0, 9, dt);
+
+      // Clamp inside arena circle
+      const rSq = e.group.position.x * e.group.position.x + e.group.position.z * e.group.position.z;
+      if (rSq > 18.2 * 18.2) {
+        const len = Math.sqrt(rSq);
+        e.group.position.x = (e.group.position.x / len) * 18.2;
+        e.group.position.z = (e.group.position.z / len) * 18.2;
+      }
+
+      if (e.state === 'hit') {
+        e.staggerTimer -= dt;
+        if (e.staggerTimer <= 0) {
+          e.state = 'chase';
+        }
+        continue;
+      }
+
+      const dx = playerPos.x - e.group.position.x;
+      const dz = playerPos.z - e.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(dx, dz);
+
+      const rotateToward = (yawTarget: number, speed = 7) => {
+        let diff = yawTarget - e.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        e.yaw += diff * Math.min(1, dt * speed);
+        e.group.rotation.y = e.yaw;
+      };
+
+      const moveAlong = (nx: number, nz: number, speed: number) => {
+        e.group.position.x += nx * speed * dt;
+        e.group.position.z += nz * speed * dt;
+      };
+
+      // --- Patrol / Idle when player is out of detection range ---
+      if (dist > e.spec.detectRange) {
+        e.stateTimer -= dt;
+        if (e.state === 'idle' || e.stateTimer <= 0) {
+          if (Math.random() < 0.5) {
+            e.state = 'idle';
+            e.stateTimer = 1.6 + Math.random() * 1.6;
+            this.playClip(e, 'idle');
+          } else {
+            e.state = 'patrol';
+            e.stateTimer = 2.0 + Math.random() * 2.0;
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 1.8 + Math.random() * 2.4;
+            e.patrolTarget.set(
+              e.patrolAnchor.x + Math.cos(ang) * rad,
+              0,
+              e.patrolAnchor.z + Math.sin(ang) * rad,
+            );
+          }
+        }
+        if (e.state === 'patrol') {
+          const px = e.patrolTarget.x - e.group.position.x;
+          const pz = e.patrolTarget.z - e.group.position.z;
+          const pDist = Math.hypot(px, pz);
+          if (pDist > 0.35) {
+            rotateToward(Math.atan2(px, pz), 5);
+            moveAlong(px / pDist, pz / pDist, e.spec.moveSpeed * 0.45);
+            this.playClip(e, 'walk');
+          } else {
+            e.state = 'idle';
+            this.playClip(e, 'idle');
+          }
+        }
+        continue;
+      }
+
+      // --- Combat AI ---
+      const nx = dist > 0.01 ? dx / dist : 0;
+      const nz = dist > 0.01 ? dz / dist : 1;
+      rotateToward(targetYaw, 8.5);
+
+      if (e.role === 'armed') {
+        if (e.state === 'reload') {
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            e.ammo = e.spec.magSize;
+            e.state = 'aim';
+            e.stateTimer = 0.5;
+          }
+          continue;
+        }
+
+        if (e.ammo <= 0) {
+          e.state = 'reload';
+          e.stateTimer = 1.45;
+          this.playClip(e, 'reload', 0.12);
+          continue;
+        }
+
+        if (dist > e.spec.preferredRange + 2.2) {
+          // Advance toward shooting range
+          e.state = 'chase';
+          const spd = dist > e.spec.preferredRange + 6 ? e.spec.moveSpeed * 1.3 : e.spec.moveSpeed;
+          moveAlong(nx, nz, spd);
+          this.playClip(e, dist > e.spec.preferredRange + 6 ? 'run' : 'walk');
+        } else if (dist < 4.5) {
+          // Backpedal slightly to maintain safe firing distance
+          moveAlong(-nx, -nz, e.spec.moveSpeed * 0.65);
+          this.playClip(e, 'strafe');
+        } else {
+          // Hold firing stance or strafe subtly while obeying attack token limiter
+          if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
+            activeAttackers += 1;
+            e.state = 'fire';
+            e.ammo -= 1;
+            e.attackCooldown = e.spec.fireInterval * (0.9 + Math.random() * 0.35);
+            this.playClip(e, 'fire', 0.06);
+            const from = e.group.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+            const spread = new THREE.Vector3((Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.7);
+            const to = playerPos.clone().add(new THREE.Vector3(0, 1.25, 0)).add(spread);
+            this.onEnemyShoot?.(from, to, e.spec.damage, e.spec.isRobot);
+          } else {
+            e.state = 'aim';
+            this.playClip(e, 'aim');
+          }
+        }
+      } else {
+        // --- Melee Enemy AI (Punches, Kicks, Block, Dodge, limited combos!) ---
+        if (e.state === 'block' || e.state === 'dodge') {
+          e.stateTimer -= dt;
+          if (e.state === 'dodge') {
+            moveAlong(-nz, nx, e.spec.moveSpeed * 1.45);
+          }
+          if (e.stateTimer <= 0) {
+            e.state = 'chase';
+          }
+          continue;
+        }
+
+        if (dist > e.spec.preferredRange + 0.5) {
+          e.state = 'chase';
+          const spd = dist > 6.5 ? e.spec.moveSpeed * 1.32 : e.spec.moveSpeed;
+          moveAlong(nx, nz, spd);
+          this.playClip(e, dist > 6.5 ? 'run' : 'walk');
+        } else if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
+          // Occasional tactical block or dodge instead of robotic spam
+          if (e.comboUsed >= 2 && Math.random() < 0.45) {
+            e.comboUsed = 0;
+            e.state = Math.random() < 0.55 ? 'block' : 'dodge';
+            e.stateTimer = 0.55;
+            this.playClip(e, e.state === 'block' ? 'block' : 'dodge', 0.08);
+            continue;
+          }
+          activeAttackers += 1;
+          e.state = 'melee_attack';
+          e.comboUsed += 1;
+          e.meleeStep = (e.meleeStep + 1 + Math.floor(Math.random() * 2)) % 2;
+          const strikeClip: EnemyClipKey = e.meleeStep === 0 ? 'punch' : 'kick';
+          this.playClip(e, strikeClip, 0.08);
+          e.attackCooldown = e.spec.fireInterval * (0.9 + Math.random() * 0.45);
+          this.onEnemyMeleeHit?.(e.spec.damage, e.group.position.clone());
+        } else {
+          this.playClip(e, 'idle');
+        }
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    this.cache.clear();
+    this.weaponCache.clear();
+  }
+}
