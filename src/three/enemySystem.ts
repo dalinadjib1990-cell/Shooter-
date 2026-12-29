@@ -260,11 +260,13 @@ function pushEulerQ(arr: number[], rx: number, ry: number, rz: number): void {
 }
 
 /**
- * Generates clean, anatomically safe in-place animations directly for each auto-rigged enemy.
- * Robot enemies use stiffer hydraulic timings; human soldiers use natural fluid sway.
- * Zero root X/Z translation so AI movement controls position without sliding or teleporting!
+ * Generates clean, anatomically safe in-place animations directly for each auto-rigged enemy,
+ * accepting an optional `hipsRestY` (computed from each grounded enemy's actual Hips bone!) so
+ * death clips drop smoothly to the ground instead of sinking underground!
+ * Robot enemies use stiffer hydraulic timings; human soldiers also get real Mixamo animation
+ * curves blended on top via `buildEnemyClipsFromMixamo` below.
  */
-function buildEnemyRigClips(isRobot: boolean): Record<EnemyClipKey, THREE.AnimationClip> {
+function buildEnemyRigClips(isRobot: boolean, hipsRestY = 0, groundLocalY = 0.92): Record<EnemyClipKey, THREE.AnimationClip> {
   const stiff = isRobot ? 0.72 : 1.0;
 
   const quatTrack = (bone: string, times: number[], eulers: Array<[number, number, number]>) => {
@@ -379,16 +381,290 @@ function buildEnemyRigClips(isRobot: boolean): Record<EnemyClipKey, THREE.Animat
     quatTrack('Head', tH, [[0, 0, 0], [-0.42, -0.24, 0], [-0.12, 0, 0], [0, 0, 0]]),
   ]);
 
-  // Death fall back cleanly (clampWhenFinished = true)
+  // Death fall back cleanly relative to REAL hipsRestY and grounded floor (clampWhenFinished = true)
   const tD = [0, 0.32, 0.68, 1.05];
+  const h0 = hipsRestY;
+  const floorInHipSpace = -groundLocalY;
+  const dropTotal = Math.max(0.45, h0 - floorInHipSpace - 0.14);
   const death = new THREE.AnimationClip('death', 1.05, [
     quatTrack('Hips', tD, [[0, 0, 0], [-0.35, 0.12, 0], [-1.05, 0.2, 0.15], [-1.48, 0.22, 0.12]]),
     quatTrack('LeftUpperArm', tD, [[0.08, 0, 0.14], [-0.6, 0, 0.55], [-0.2, 0, 0.95], [0.1, 0, 1.15]]),
     quatTrack('RightUpperArm', tD, [[0.08, 0, -0.14], [-0.5, 0, -0.65], [-0.1, 0, -0.95], [0.1, 0, -1.1]]),
-    new THREE.VectorKeyframeTrack('Hips.position', tD, [0, 0.95, 0, 0, 0.85, -0.12, 0, 0.42, -0.45, 0, 0.16, -0.72]),
+    new THREE.VectorKeyframeTrack('Hips.position', tD, [
+      0, h0, 0,
+      0, h0 - dropTotal * 0.15, -0.12,
+      0, h0 - dropTotal * 0.62, -0.45,
+      0, h0 - dropTotal * 0.96, -0.72,
+    ]),
   ]);
 
   return { idle, walk, run, strafe, aim, fire, reload, punch, kick, block, dodge, hit, death };
+}
+
+// --- Real Imported Mixamo JSON -> Auto-Rigged Enemy Bone Retargeter ---
+interface RawMixamoAnim {
+  duration: number;
+  tracks: Array<{ name: string; type: 'pos' | 'quat' | 'scale'; times: number[]; values: number[] }>;
+}
+
+const _mixamoEnemyCache = new Map<string, RawMixamoAnim | null>();
+
+async function fetchMixamoJson(id: string): Promise<RawMixamoAnim | null> {
+  if (_mixamoEnemyCache.has(id)) return _mixamoEnemyCache.get(id)!;
+  try {
+    const res = await fetch(`/models/desert_warrior/anims/${id}.json`);
+    if (!res.ok) {
+      _mixamoEnemyCache.set(id, null);
+      return null;
+    }
+    const data = (await res.json()) as RawMixamoAnim;
+    _mixamoEnemyCache.set(id, data);
+    return data;
+  } catch {
+    _mixamoEnemyCache.set(id, null);
+    return null;
+  }
+}
+
+const _mxQ = new THREE.Quaternion();
+const _mxRefInv = new THREE.Quaternion();
+const _mxEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+/**
+ * Extracts a genuine Mixamo animation clip's motion curves (real stride rhythm, knee bend,
+ * hip sway, torso recoil, punch snap, hit stagger, death drop) and maps them cleanly onto
+ * the auto-rigged human enemy skeleton (identity Y-up Z-forward rest axes).
+ * Never stretches limbs or drives root X/Z translation!
+ */
+function buildClipFromMixamoJson(
+  clipName: string,
+  raw: RawMixamoAnim,
+  hipsRestY: number,
+  options: {
+    legDrive?: boolean;
+    armHoldRifle?: boolean;
+    speedScale?: number;
+    useHitPitch?: boolean;
+    isDeath?: boolean;
+  } = {},
+): THREE.AnimationClip | null {
+  const trMap = new Map<string, { times: number[]; values: number[]; type: string }>();
+  for (const t of raw.tracks) {
+    trMap.set(t.name, t);
+  }
+  const speed = options.speedScale ?? 1.0;
+  const dur = Math.max(0.25, raw.duration / speed);
+  const outTracks: THREE.KeyframeTrack[] = [];
+
+  const mapEulerCurve = (
+    mixamoBone: string,
+    enemyBone: string,
+    scaleX: number,
+    scaleY: number,
+    scaleZ: number,
+    biasX = 0,
+    biasY = 0,
+    biasZ = 0,
+    useDeltaFromFrame0 = true,
+  ) => {
+    const tr = trMap.get(`${mixamoBone}.quaternion`);
+    if (!tr || tr.values.length < 4) return;
+    const times = tr.times.map((tm) => tm / speed);
+    const v = tr.values;
+    _mxRefInv.set(v[0], v[1], v[2], v[3]).invert();
+    const out = new Float32Array(times.length * 4);
+    for (let i = 0; i < times.length; i++) {
+      _mxQ.set(v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]);
+      if (useDeltaFromFrame0) _mxQ.premultiply(_mxRefInv);
+      _mxEuler.setFromQuaternion(_mxQ, 'YXZ');
+      const rx = THREE.MathUtils.clamp(_mxEuler.x * scaleX + biasX, -1.55, 1.55);
+      const ry = THREE.MathUtils.clamp(_mxEuler.y * scaleY + biasY, -1.25, 1.25);
+      const rz = THREE.MathUtils.clamp(_mxEuler.z * scaleZ + biasZ, -1.1, 1.1);
+      _e.set(rx, ry, rz, 'YXZ');
+      _q.setFromEuler(_e);
+      out[i * 4] = _q.x;
+      out[i * 4 + 1] = _q.y;
+      out[i * 4 + 2] = _q.z;
+      out[i * 4 + 3] = _q.w;
+    }
+    outTracks.push(new THREE.QuaternionKeyframeTrack(`${enemyBone}.quaternion`, times, Array.from(out)));
+  };
+
+  // Real vertical hip bob synced cleanly to enemy's actual hipsRestY (never sinks underground!)
+  const hipPosTr = trMap.get('mixamorigHips.position');
+  if (hipPosTr && hipPosTr.values.length >= 3) {
+    const times = hipPosTr.times.map((tm) => tm / speed);
+    const v = hipPosTr.values;
+    const f0y = v[1];
+    const out = new Float32Array(times.length * 3);
+    const hipHeightM = Math.max(0.85, Math.abs(options.isDeath ? 0.92 : 0.92));
+    for (let i = 0; i < times.length; i++) {
+      // Mixamo is in cm (~98cm hip height) -> scale delta gently into meters (~0.92m hip height)
+      const dyM = THREE.MathUtils.clamp(((v[i * 3 + 1] - f0y) / 98) * hipHeightM, options.isDeath ? -0.78 : -0.16, 0.16);
+      out[i * 3] = 0;
+      out[i * 3 + 1] = hipsRestY + dyM;
+      out[i * 3 + 2] = 0;
+    }
+    outTracks.push(new THREE.VectorKeyframeTrack('Hips.position', times, Array.from(out)));
+  }
+
+  // Upper body / spine / head from real Mixamo motion!
+  mapEulerCurve('mixamorigSpine', 'Spine', 0.85, 0.85, 0.7, options.armHoldRifle ? 0.08 : 0);
+  mapEulerCurve('mixamorigSpine1', 'Chest', 0.75, 0.75, 0.65);
+  mapEulerCurve('mixamorigHead', 'Head', 0.8, 0.8, 0.65);
+
+  if (options.isDeath) {
+    mapEulerCurve('mixamorigHips', 'Hips', 1.0, 0.7, 0.7, -0.35);
+    mapEulerCurve('mixamorigLeftArm', 'LeftUpperArm', 0.8, 0.5, 0.6, -0.4, 0, 0.5);
+    mapEulerCurve('mixamorigRightArm', 'RightUpperArm', 0.8, 0.5, 0.6, -0.4, 0, -0.5);
+  } else if (options.legDrive) {
+    // True Mixamo thigh & knee stride phase extracted around absolute pitch angle!
+    const buildLegStride = (mixamoBone: string, enemyBone: string, isKnee: boolean, flipSign: number) => {
+      const tr = trMap.get(`${mixamoBone}.quaternion`);
+      if (!tr || tr.values.length < 4) return;
+      const times = tr.times.map((tm) => tm / speed);
+      const v = tr.values;
+      const e0 = new THREE.Euler();
+      const q0 = new THREE.Quaternion();
+      const angles: number[] = [];
+      for (let i = 0; i < times.length; i++) {
+        q0.set(v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]);
+        e0.setFromQuaternion(q0, 'XYZ');
+        angles.push(e0.x);
+      }
+      const mean = angles.reduce((a, b) => a + b, 0) / Math.max(1, angles.length);
+      const out = new Float32Array(times.length * 4);
+      for (let i = 0; i < times.length; i++) {
+        let rx = isKnee
+          ? Math.max(0.05, Math.min(1.15, Math.abs(angles[i]) * 0.78))
+          : THREE.MathUtils.clamp((angles[i] - mean) * 1.45 * flipSign, -0.82, 0.82);
+        _e.set(rx, 0, 0, 'YXZ');
+        _q.setFromEuler(_e);
+        out[i * 4] = _q.x;
+        out[i * 4 + 1] = _q.y;
+        out[i * 4 + 2] = _q.z;
+        out[i * 4 + 3] = _q.w;
+      }
+      outTracks.push(new THREE.QuaternionKeyframeTrack(`${enemyBone}.quaternion`, times, Array.from(out)));
+    };
+    buildLegStride('mixamorigLeftUpLeg', 'LeftUpperLeg', false, -1);
+    buildLegStride('mixamorigRightUpLeg', 'RightUpperLeg', false, -1);
+    buildLegStride('mixamorigLeftLeg', 'LeftLowerLeg', true, 1);
+    buildLegStride('mixamorigRightLeg', 'RightLowerLeg', true, 1);
+
+    if (options.armHoldRifle) {
+      // Clean two-handed rifle hold aligned with Chest-attached horizontal weapon!
+      mapEulerCurve('mixamorigRightArm', 'RightUpperArm', 0.25, 0.2, 0.2, -1.08, -0.18, -0.12);
+      mapEulerCurve('mixamorigRightForeArm', 'RightLowerArm', 0.2, 0.1, 0.1, -0.52, 0.15, 0);
+      mapEulerCurve('mixamorigLeftArm', 'LeftUpperArm', 0.25, 0.2, 0.2, -0.96, 0.48, 0.14);
+      mapEulerCurve('mixamorigLeftForeArm', 'LeftLowerArm', 0.2, 0.1, 0.1, -0.56, -0.2, 0);
+    } else {
+      mapEulerCurve('mixamorigLeftArm', 'LeftUpperArm', 0.65, 0.25, 0.25, 0, 0, 0.14);
+      mapEulerCurve('mixamorigRightArm', 'RightUpperArm', 0.65, 0.25, 0.25, 0, 0, -0.14);
+    }
+  } else if (options.useHitPitch) {
+    mapEulerCurve('mixamorigSpine', 'Spine', 1.25, 0.9, 0.8, -0.24);
+    mapEulerCurve('mixamorigHead', 'Head', 1.35, 1.0, 0.9, -0.28);
+  } else if (options.armHoldRifle) {
+    // Recoil / Firing using real rifle_fire.json spine & arm motion!
+    mapEulerCurve('mixamorigRightArm', 'RightUpperArm', 0.6, 0.3, 0.2, -1.12, -0.18, -0.12);
+    mapEulerCurve('mixamorigRightForeArm', 'RightLowerArm', 0.4, 0.2, 0.1, -0.48, 0.15, 0);
+    mapEulerCurve('mixamorigLeftArm', 'LeftUpperArm', 0.6, 0.3, 0.2, -0.98, 0.48, 0.14);
+    mapEulerCurve('mixamorigLeftForeArm', 'LeftLowerArm', 0.4, 0.2, 0.1, -0.54, -0.2, 0);
+  } else {
+    mapEulerCurve('mixamorigRightArm', 'RightUpperArm', 0.9, 0.65, 0.65);
+    mapEulerCurve('mixamorigLeftArm', 'LeftUpperArm', 0.9, 0.65, 0.65);
+  }
+
+  if (outTracks.length === 0) return null;
+  return new THREE.AnimationClip(clipName, dur, outTracks);
+}
+
+async function buildEnemyClipsFromMixamo(
+  isRobot: boolean,
+  hipsRestY: number,
+  groundLocalY: number,
+): Promise<Record<EnemyClipKey, THREE.AnimationClip>> {
+  const base = buildEnemyRigClips(isRobot, hipsRestY, groundLocalY);
+  if (isRobot) return base;
+
+  const [walkRifle, walkUnarmed, fire, jabCross, capKick, block, dodge, hitHead, deathFront] =
+    await Promise.all([
+      fetchMixamoJson('walk_rifle'),
+      fetchMixamoJson('walk_fwd_left'),
+      fetchMixamoJson('rifle_fire'),
+      fetchMixamoJson('jab_cross'),
+      fetchMixamoJson('capoeira_kick'),
+      fetchMixamoJson('center_block'),
+      fetchMixamoJson('dodging'),
+      fetchMixamoJson('hit_head'),
+      fetchMixamoJson('death_front'),
+    ]);
+
+  if (walkRifle) {
+    base.walk = buildClipFromMixamoJson('walk', walkRifle, hipsRestY, {
+      legDrive: true,
+      armHoldRifle: true,
+      speedScale: 1.55,
+    }) ?? base.walk;
+  } else if (walkUnarmed) {
+    base.walk = buildClipFromMixamoJson('walk', walkUnarmed, hipsRestY, {
+      legDrive: true,
+      armHoldRifle: true,
+      speedScale: 1.05,
+    }) ?? base.walk;
+  }
+  if (walkUnarmed) {
+    base.run = buildClipFromMixamoJson('run', walkUnarmed, hipsRestY, {
+      legDrive: true,
+      armHoldRifle: true,
+      speedScale: 1.55,
+    }) ?? base.run;
+  }
+  if (fire) {
+    base.fire = buildClipFromMixamoJson('fire', fire, hipsRestY, {
+      armHoldRifle: true,
+      speedScale: 1.45,
+    }) ?? base.fire;
+  }
+  if (jabCross) {
+    base.punch = buildClipFromMixamoJson('punch', jabCross, hipsRestY, {
+      speedScale: 1.6,
+    }) ?? base.punch;
+  }
+  if (capKick) {
+    base.kick = buildClipFromMixamoJson('kick', capKick, hipsRestY, {
+      legDrive: true,
+      speedScale: 1.9,
+    }) ?? base.kick;
+  }
+  if (block) {
+    base.block = buildClipFromMixamoJson('block', block, hipsRestY, {
+      speedScale: 1.2,
+    }) ?? base.block;
+  }
+  if (dodge) {
+    base.dodge = buildClipFromMixamoJson('dodge', dodge, hipsRestY, {
+      legDrive: true,
+      speedScale: 1.6,
+    }) ?? base.dodge;
+  }
+  if (hitHead) {
+    base.hit = buildClipFromMixamoJson('hit', hitHead, hipsRestY, {
+      useHitPitch: true,
+      speedScale: 1.25,
+    }) ?? base.hit;
+  }
+  if (deathFront) {
+    // Blend real Mixamo spine/head snap with reliable grounded fall!
+    const mxDeath = buildClipFromMixamoJson('death', deathFront, hipsRestY, {
+      isDeath: true,
+      speedScale: 1.5,
+    });
+    if (mxDeath) base.death = mxDeath;
+  }
+
+  return base;
 }
 
 export class EnemyManager {
@@ -490,9 +766,28 @@ export class EnemyManager {
 
       // Reuse the project's existing auto-rigger to safely skin the static GLB mesh!
       const rigged = autoRigCharacterModel(raw);
-      const prototype = rigged ? rigged.skinnedGroup : raw;
+      const innerModel = rigged ? rigged.skinnedGroup : raw;
 
-      const clips = buildEnemyRigClips(spec.isRobot);
+      // GROUND FIX: autoRigCharacterModel rebuilds the SkinnedMesh in raw local space
+      // where all 5 enemy GLBs have min.y ≈ -0.95m (waist at origin!). Wrap and lift so
+      // boot soles sit DEAD FLUSH on y = 0.000m (zero waist-deep sinking!!).
+      const prototype = new THREE.Group();
+      prototype.name = `EnemyGrounded_${id}`;
+      innerModel.updateMatrixWorld(true);
+      const gBox = new THREE.Box3().setFromObject(innerModel);
+      const gCtr = new THREE.Vector3();
+      gBox.getCenter(gCtr);
+      innerModel.position.set(-gCtr.x, -gBox.min.y, -gCtr.z);
+      prototype.add(innerModel);
+      prototype.updateMatrixWorld(true);
+
+      // Read ACTUAL Hips rest height and ground elevation in innerModel space
+      const hipsBone = innerModel.getObjectByName('Hips');
+      const hipsRestY = hipsBone ? hipsBone.position.y : 0.0;
+      const groundLocalY = -gBox.min.y;
+
+      // Retarget USER'S REAL IMPORTED Mixamo JSON animations onto human enemy soldiers!
+      const clips = await buildEnemyClipsFromMixamo(spec.isRobot, hipsRestY, groundLocalY);
       const tpl: CachedTemplate = { prototype, clips };
       this.cache.set(id, tpl);
       return tpl;
@@ -532,18 +827,19 @@ export class EnemyManager {
     });
     group.add(modelRoot);
 
-    // Attach real metallic weapon prop matching archetype onto RightHand
+    // Attach real metallic weapon prop onto Chest pointing horizontally straight forward (+Z)!
+    // (smg.glb, assault_rifle.glb, sniper.glb, bullpup.glb all have barrel along +X -> ry = -PI/2 maps +X to +Z!)
     if (finalRole === 'armed') {
       const wProto = await this.loadWeaponPrototype(spec.weaponUrl);
       if (wProto) {
         const prop = wProto.clone(true);
-        const hand =
-          modelRoot.getObjectByName('RightHand') ??
-          modelRoot.getObjectByName('RightLowerArm') ??
-          modelRoot;
-        prop.position.set(0.02, -0.05, 0.22);
-        prop.rotation.set(0, Math.PI / 2, 0);
-        hand.add(prop);
+        const chest = modelRoot.getObjectByName('Chest') ?? modelRoot;
+        const wPivot = new THREE.Group();
+        wPivot.name = 'EnemyWeaponSocket';
+        wPivot.position.set(-0.18, 0.04, 0.28);
+        prop.rotation.set(0, -Math.PI / 2, 0);
+        wPivot.add(prop);
+        chest.add(wPivot);
       }
     }
 

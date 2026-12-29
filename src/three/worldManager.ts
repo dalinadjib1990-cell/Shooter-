@@ -289,8 +289,8 @@ export class WorldManager {
           : '/models/worlds/ruins_valley/tex/rubble_nrm.jpg';
 
     const [colTex, nrmTex] = await Promise.all([
-      this.loadTilingTexture(colUrl, 12, maxAnisotropy, true),
-      this.loadTilingTexture(nrmUrl, 12, maxAnisotropy, false),
+      this.loadTilingTexture(colUrl, 18, maxAnisotropy, true),
+      this.loadTilingTexture(nrmUrl, 18, maxAnisotropy, false),
     ]);
 
     const groundGeo = new THREE.CircleGeometry(spec.arenaRadius + 4.5, 48);
@@ -372,29 +372,47 @@ export class WorldManager {
       const proto = this.glbCache.get(def.url);
       if (!proto) continue;
       const inst = proto.clone(true);
+      inst.updateMatrixWorld(true);
+
+      // Compute full box AND solid ground-contact box (skips spinning rotor discs like heli TailDisc/RotorDisc!)
       const rawBox = new THREE.Box3().setFromObject(inst);
+      const isHeli = /heli\.glb$/i.test(def.url);
+      let groundMinY = rawBox.min.y;
+      if (isHeli) {
+        let solidMin = Infinity;
+        const tmpBox = new THREE.Box3();
+        inst.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          if (/disc|blade|rotor/i.test(m.name)) return;
+          tmpBox.setFromObject(m);
+          if (tmpBox.min.y < solidMin) solidMin = tmpBox.min.y;
+        });
+        if (Number.isFinite(solidMin)) groundMinY = solidMin;
+      }
+
       const sz = new THREE.Vector3();
       const ctr = new THREE.Vector3();
       rawBox.getSize(sz);
       rawBox.getCenter(ctr);
 
-      const s = def.targetHeight / Math.max(0.01, sz.y);
+      const s = def.targetHeight / Math.max(0.01, rawBox.max.y - groundMinY);
       inst.scale.setScalar(s);
-      inst.position.set(def.x - ctr.x * s, -rawBox.min.y * s, def.z - ctr.z * s);
-      inst.rotation.y = def.rotY;
 
       // Wrap in pivot so rotation applies around model center cleanly
       const pivot = new THREE.Group();
       pivot.position.set(def.x, 0, def.z);
       pivot.rotation.y = def.rotY;
-      inst.position.set(-ctr.x * s, -rawBox.min.y * s, -ctr.z * s);
-      inst.rotation.y = 0;
+      inst.position.set(-ctr.x * s, -groundMinY * s, -ctr.z * s);
       pivot.add(inst);
       targetGroup.add(pivot);
+      pivot.updateMatrixWorld(true);
 
       if (def.collide) {
-        pivot.updateMatrixWorld(true);
         const worldBox = new THREE.Box3().setFromObject(pivot);
+        if (isHeli) {
+          worldBox.min.y = 0;
+        }
         if (def.colliderShrink && def.colliderShrink > 0) {
           const bSize = new THREE.Vector3();
           const bCenter = new THREE.Vector3();

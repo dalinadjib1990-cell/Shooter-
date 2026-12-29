@@ -59,6 +59,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Auto-dismiss non-error notice toast so it doesn't clutter Play mode toolbar
+  useEffect(() => {
+    if (!snapshot?.lastNotice || snapshot.lastError) return;
+    const t = window.setTimeout(() => {
+      managerRef.current?.clearMessages();
+    }, 3200);
+    return () => window.clearTimeout(t);
+  }, [snapshot?.lastNotice, snapshot?.lastError]);
+
   const openCharacterPicker = useCallback(() => {
     charInputRef.current?.click();
   }, []);
@@ -424,9 +433,13 @@ export default function App() {
         </>
       )}
 
-      {/* Subtle Toast Notice / Error (never overlaps loading banner) */}
+      {/* Subtle Toast Notice / Error (never overlaps Play toolbar on mobile or loading banner!) */}
       {snapshot && !snapshot.loadingLabel && (snapshot.lastError || snapshot.lastNotice) && (
-        <div className="fixed top-16 inset-x-3 sm:inset-x-auto sm:right-5 z-30 sm:max-w-sm">
+        <div
+          className={`fixed inset-x-3 sm:inset-x-auto sm:right-5 z-30 sm:max-w-sm ${
+            snapshot.mode === 'play' ? 'top-26 sm:top-16' : 'top-16'
+          }`}
+        >
           <div
             className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs shadow-xl ${
               snapshot.lastError
@@ -475,8 +488,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Unified Collapsible Bottom Dock */}
-      {snapshot && (
+      {/* Unified Collapsible Bottom Dock (Studio mode only — never overlaps mobile Play buttons!) */}
+      {snapshot && snapshot.mode === 'studio' && (
         <BottomDock
           snapshot={snapshot}
           collapsed={dockCollapsed}

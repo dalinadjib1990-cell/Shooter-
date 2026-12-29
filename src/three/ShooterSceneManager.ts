@@ -1450,7 +1450,7 @@ export class ShooterSceneManager {
       this.actionLockTimer = 0;
       if (this.activePreset === 'desert_warrior') {
         if (this.weaponClass === 'firearm') {
-          this.playClipById('walk_rifle', 0.16, false, 0.05);
+          this.playClipById('proc_armed_idle', 0.16, false, 1.0);
           this.playHud.activeAction = 'حمل السلاح';
           this.playHud.stateName = 'armed_idle';
         } else {
@@ -1728,7 +1728,14 @@ export class ShooterSceneManager {
         void this.loadDesertWarriorPack();
       } else {
         this.syncAllRealClipDurationsToCombat();
-        this.playSlotAction('idle', 0.1);
+        this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.1, false, 1.0);
+        // Eagerly preload core locomotion & combat Mixamo JSONs so walking/firing NEVER stutter!
+        for (const preloadId of ['walk_rifle', 'walk_fwd_left', 'rifle_fire', 'jump', 'jump_down', 'change_dir', 'hit_head', 'death_front', 'jab_cross', 'center_block', 'dodging']) {
+          const rec = this.clipRecords.find((r) => r.item.id === preloadId);
+          if (rec && !rec.activeClip && rec.manifestEntry) {
+            void this.ensureClipLoaded(rec);
+          }
+        }
       }
       // Subtle low-volume fight music in Play mode (user requested low volume)
       this.audio.startFightMusic();
@@ -3353,8 +3360,8 @@ export class ShooterSceneManager {
     }
 
     // Camera-relative movement input (Keyboard + Virtual Analog Joystick + OTG Gamepad)
-    let inputForward = this.virtualMoveY + this.gamepadMoveY;
-    let inputRight = this.virtualMoveX + this.gamepadMoveX;
+    let inputForward = this.virtualMoveY * this.touchSensitivity + this.gamepadMoveY;
+    let inputRight = this.virtualMoveX * this.touchSensitivity + this.gamepadMoveX;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputForward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputForward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
@@ -3526,9 +3533,15 @@ export class ShooterSceneManager {
         }
         this.playHud.activeAction = 'جري';
         this.playHud.stateName = 'sprint';
-      } else if (horizSpeed > 0.45) {
+      } else if (horizSpeed > 0.35) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'walk_fwd_left', 0.18, false, 1.0);
+          if (this.weaponClass === 'firearm') {
+            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 2.6, 1.0, 1.85);
+            this.playClipById('walk_rifle', 0.14, false, walkSpeedScale);
+          } else {
+            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 3.2, 0.9, 1.55);
+            this.playClipById('walk_fwd_left', 0.14, false, walkSpeedScale);
+          }
         } else {
           this.playSlotAction('walk', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -3542,8 +3555,8 @@ export class ShooterSceneManager {
           if (this.virtualAim && this.weaponClass === 'firearm') {
             this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.14, false, 0.08);
           } else if (this.weaponClass === 'firearm') {
-            // Stay in the REAL Mixamo rifle-holding animation (gentle breathing hold at 0.05x!)
-            this.playClipById('walk_rifle', 0.18, false, 0.05);
+            // Crisp two-handed breathing stance so walk_rifle ALWAYS starts at full stride when moving!
+            this.playClipById('proc_armed_idle', 0.16, false, 1.0);
           } else {
             this.playClipById('proc_idle', 0.18, false, 1.0);
           }
@@ -3662,6 +3675,7 @@ export class ShooterSceneManager {
         !inSwap &&
         !reloadReleasesLeftHand &&
         (this.activeClipId === 'walk_rifle' ||
+          this.activeClipId === 'proc_armed_idle' ||
           this.activeClipId === 'armed_run' ||
           this.activeClipId === 'rifle_fire' ||
           this.activeClipId === 'gunplay' ||
