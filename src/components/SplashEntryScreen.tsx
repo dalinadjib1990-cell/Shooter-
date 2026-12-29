@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Download, Play, Share, Smartphone, Volume2, VolumeX, Wrench, X } from 'lucide-react';
+import { Download, Flag, Play, Share, Smartphone, Volume2, VolumeX, Wrench, X } from 'lucide-react';
 
 const COVER_ART_URL = '/assets/aistudio/file_000000006c1491fdb36bddd4aa67087e_6eba7421.png';
 
@@ -8,6 +8,7 @@ interface SplashEntryScreenProps {
   onToggleMusic: () => void;
   onEnsureMusicStarted: () => void;
   onStartPlay: () => void;
+  onOpenMissions?: () => void;
   onOpenStudio: () => void;
   isInstalled: boolean;
   isIOS: boolean;
@@ -21,6 +22,7 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
   onToggleMusic,
   onEnsureMusicStarted,
   onStartPlay,
+  onOpenMissions,
   onOpenStudio,
   isInstalled,
   isIOS,
@@ -116,18 +118,32 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
       </div>
 
       {/* Bottom Action Bar */}
-      <div className="relative z-10 w-full max-w-xl px-4 pb-5 sm:pb-7 flex items-center justify-center gap-2.5 sm:gap-3.5">
+      <div className="relative z-10 w-full max-w-2xl px-4 pb-5 sm:pb-7 flex items-center justify-center gap-2 sm:gap-3">
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onStartPlay();
           }}
-          className="flex-1 max-w-[230px] flex items-center justify-center gap-2 py-3 sm:py-3.5 px-5 rounded-2xl bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 active:scale-[0.98] text-[#0b0d12] font-extrabold text-sm sm:text-base border border-amber-200/70 shadow-[0_8px_28px_rgba(245,158,11,0.45)] cursor-pointer transition-transform"
+          className="flex-1 max-w-[205px] flex items-center justify-center gap-2 py-3 sm:py-3.5 px-4 sm:px-5 rounded-2xl bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 active:scale-[0.98] text-[#0b0d12] font-extrabold text-sm sm:text-base border border-amber-200/70 shadow-[0_8px_28px_rgba(245,158,11,0.45)] cursor-pointer transition-transform"
         >
           <Play className="w-5 h-5 fill-current" />
           <span>ابدأ اللعب</span>
         </button>
+
+        {onOpenMissions && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMissions();
+            }}
+            className="flex items-center justify-center gap-1.5 py-3 sm:py-3.5 px-4 sm:px-5 rounded-2xl bg-sky-600/90 hover:bg-sky-500 active:scale-[0.98] text-white font-extrabold text-sm sm:text-base border border-sky-300/60 shadow-lg cursor-pointer transition-transform"
+          >
+            <Flag className="w-4 h-4" />
+            <span>المهمات</span>
+          </button>
+        )}
 
         <button
           type="button"

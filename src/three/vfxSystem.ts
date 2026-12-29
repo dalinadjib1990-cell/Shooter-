@@ -25,6 +25,14 @@ interface ShockRing {
   maxScale: number;
 }
 
+interface ShellCasing {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
 const _tmpVec = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
@@ -44,10 +52,17 @@ export class ShooterVFXSystem {
   private readonly sparks: SparkParticle[] = [];
   private readonly tracers: TracerBeam[] = [];
   private readonly rings: ShockRing[] = [];
+  private readonly shells: ShellCasing[] = [];
 
   private readonly sparkGeo = new THREE.BoxGeometry(0.032, 0.032, 0.09);
   private readonly tracerGeo = new THREE.CylinderGeometry(0.016, 0.016, 1.5, 6);
   private readonly ringGeo = new THREE.RingGeometry(0.24, 0.34, 28);
+  private readonly shellGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.055, 6);
+  private readonly shellMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a64a,
+    metalness: 0.85,
+    roughness: 0.28,
+  });
 
   public intensity = 1.0;
 
@@ -227,6 +242,36 @@ export class ShooterVFXSystem {
     this.spawnImpactSparks(_tmpVec, 0xfbbf24, 12);
   }
 
+  /** Ejects a spinning metallic brass shell casing sideways from the weapon breech */
+  public spawnShellCasing(origin: THREE.Vector3, forward: THREE.Vector3): void {
+    // Cap active casings to keep mobile GPU frame time ultra-steady
+    if (this.shells.length >= 12) {
+      const oldest = this.shells.shift();
+      if (oldest) this.group.remove(oldest.mesh);
+    }
+    const right = _tmpVec.set(forward.z, 0, -forward.x).normalize();
+    const mesh = new THREE.Mesh(this.shellGeo, this.shellMat);
+    mesh.position.copy(origin).addScaledVector(forward, -0.35).addScaledVector(right, 0.14);
+    mesh.position.y += 0.04;
+    this.group.add(mesh);
+
+    const vel = right
+      .clone()
+      .multiplyScalar(2.4 + Math.random() * 1.1)
+      .add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 2.1 + Math.random() * 0.9, (Math.random() - 0.5) * 0.6));
+    const rotVel = new THREE.Vector3(
+      (Math.random() - 0.5) * 20,
+      (Math.random() - 0.5) * 20,
+      (Math.random() - 0.5) * 20,
+    );
+    this.shells.push({ mesh, vel, rotVel, life: 1.45, maxLife: 1.45 });
+  }
+
+  /** Subtle warm concrete/sandbag dust spark burst when enemy bullets hit cover */
+  public spawnCoverDust(point: THREE.Vector3): void {
+    this.spawnImpactSparks(point, 0xd8c39a, 7);
+  }
+
   public update(dt: number): void {
     // Muzzle flash fade
     if (this.muzzleTimer > 0) {
@@ -308,6 +353,29 @@ export class ShooterVFXSystem {
       r.mesh.scale.setScalar(0.3 + eased * r.maxScale);
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - progress) * 0.85;
     }
+
+    // Shell casings bounce on floor
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const sh = this.shells[i];
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        this.group.remove(sh.mesh);
+        this.shells.splice(i, 1);
+        continue;
+      }
+      sh.vel.y -= 13.5 * dt;
+      sh.mesh.position.addScaledVector(sh.vel, dt);
+      sh.mesh.rotation.x += sh.rotVel.x * dt;
+      sh.mesh.rotation.y += sh.rotVel.y * dt;
+      sh.mesh.rotation.z += sh.rotVel.z * dt;
+      if (sh.mesh.position.y < 0.016) {
+        sh.mesh.position.y = 0.016;
+        sh.vel.y *= -0.38;
+        sh.vel.x *= 0.55;
+        sh.vel.z *= 0.55;
+        sh.rotVel.multiplyScalar(0.5);
+      }
+    }
   }
 
   public dispose(): void {
@@ -329,9 +397,16 @@ export class ShooterVFXSystem {
     });
     this.rings.length = 0;
 
+    this.shells.forEach((sh) => {
+      this.group.remove(sh.mesh);
+    });
+    this.shells.length = 0;
+
     this.sparkGeo.dispose();
     this.tracerGeo.dispose();
     this.ringGeo.dispose();
+    this.shellGeo.dispose();
+    this.shellMat.dispose();
     this.glowTex.dispose();
     this.muzzleCone.geometry.dispose();
     (this.muzzleCone.material as THREE.Material).dispose();

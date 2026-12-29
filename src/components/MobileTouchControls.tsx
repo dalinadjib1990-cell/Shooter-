@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
+  Flag,
   FlaskConical,
   Gamepad2,
   Globe2,
@@ -50,6 +51,8 @@ interface MobileTouchControlsProps {
   onSwitchWeapon: () => void;
   onToggleCombatMode: () => void;
   onOpenWorlds: () => void;
+  onOpenMissions: () => void;
+  onCoverAction: () => void;
   // Enemy test mode
   onSpawnEnemy: (type: EnemyArchetypeId, role: EnemyCombatRole, count: number) => void;
   onResetSquad: () => void;
@@ -90,6 +93,8 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onSwitchWeapon,
   onToggleCombatMode,
   onOpenWorlds,
+  onOpenMissions,
+  onCoverAction,
   onSpawnEnemy,
   onResetSquad,
   onDamageEnemy,
@@ -278,6 +283,22 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           <span className="sm:hidden">{isArmed ? 'سلاح' : 'يدوي'}</span>
           <span className="hidden sm:inline">{isArmed ? `سلاح: ${WEAPON_SPECS[weaponId].shortAr}` : 'قتال يدوي'}</span>
           <span className="opacity-75 mr-1">⇄</span>
+        </button>
+
+        {/* Tactical Missions Selector Button */}
+        <button
+          type="button"
+          onClick={() => {
+            setTestOpen(false);
+            setSettingsOpen(false);
+            onOpenMissions();
+          }}
+          className="px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/35 whitespace-nowrap shrink-0"
+          aria-label="المهمات التكتيكية"
+          title="المهمات التكتيكية"
+        >
+          <Flag className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden md:inline">المهمات</span>
         </button>
 
         {/* Real 3D World Selector Button */}
@@ -593,21 +614,46 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           className="pointer-events-auto flex flex-col items-start gap-2.5 origin-bottom-left"
           style={{ transform: `scale(${btnScale})` }}
         >
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onSprint(!hud.isSprinting);
-            }}
-            className={`${padBtn} px-4 h-8.5 rounded-full text-[11px] tracking-wide border-2 ${
-              hud.isSprinting
-                ? 'bg-amber-500 border-amber-200 text-[#0c0f14] shadow-[0_0_16px_rgba(245,158,11,0.45)]'
-                : 'bg-[rgba(10,14,22,0.68)] border-white/25 text-slate-100'
-            }`}
-            aria-label="L3 الجري"
-          >
-            {hud.isSprinting ? 'L3 جري نشط' : 'L3 جري'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onSprint(!hud.isSprinting);
+              }}
+              className={`${padBtn} px-3.5 h-8.5 rounded-full text-[11px] tracking-wide border-2 ${
+                hud.isSprinting
+                  ? 'bg-amber-500 border-amber-200 text-[#0c0f14] shadow-[0_0_16px_rgba(245,158,11,0.45)]'
+                  : 'bg-[rgba(10,14,22,0.68)] border-white/25 text-slate-100'
+              }`}
+              aria-label="L3 الجري"
+            >
+              {hud.isSprinting ? 'L3 جري' : 'L3'}
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onCoverAction();
+              }}
+              className={`${padBtn} px-3.5 h-8.5 rounded-full text-[11px] tracking-wide border-2 flex-row gap-1 ${
+                hud.inCover
+                  ? hud.nextCoverAvailable
+                    ? 'bg-amber-500 border-amber-100 text-[#0c0f14]'
+                    : 'bg-sky-500 border-white text-[#0c0f14]'
+                  : hud.coverNearby
+                    ? 'bg-sky-500/90 border-sky-200 text-[#0c0f14] shadow-[0_0_14px_rgba(56,189,248,0.5)]'
+                    : 'bg-[rgba(10,14,22,0.68)] border-white/25 text-slate-100'
+              }`}
+              aria-label="الغطاء والاحتماء"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>
+                {hud.inCover ? (hud.nextCoverAvailable ? 'انتقال' : 'خروج') : hud.coverNearby ? 'غطاء!' : 'غطاء'}
+              </span>
+            </button>
+          </div>
 
           <div
             ref={padRef}

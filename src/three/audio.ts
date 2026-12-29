@@ -28,7 +28,6 @@ const DEFAULT_AUDIO_URLS: Record<string, string> = {
   gear_drag: '/assets/aistudio/magiaz-arrastando-428174_59d64387.mp3',
   shell_bounce: '/assets/aistudio/freesound_community-30-shell-bouncing-87453_30fd55f0.mp3',
   hit_impact: '/assets/aistudio/sfxmint-impact-gunshot-09_1a5855cf.wav',
-  explosion_far: '/assets/aistudio/mixkit-epic-impact-afar-explosion-2782_92bda242.wav',
   punch_whoosh_hit: '/assets/aistudio/khoamthanh-punch-sound-effect-7ehhx2evi5k-500092_10c6cbeb.mp3',
   punch_heavy: '/assets/aistudio/universfield-punch-06-635893_fad4a29d.mp3',
   punch_sharp: '/assets/aistudio/soraatwod-punch-416719_d90bb392.mp3',
@@ -40,7 +39,7 @@ export type MeleeSfxKind = 'light' | 'heavy' | 'elbow' | 'kick' | 'finisher' | '
 /**
  * Modular Shooter Audio Engine:
  * - Auto-preloads all real uploaded weapon, reload, pocket-draw/equip, shell-bounce,
- *   impact, and distant explosion audio clips from /assets/aistudio/ (trailer scream WAV skipped).
+ *   and impact audio clips from /assets/aistudio/ (explosion WAV & trailer scream WAV disabled).
  * - User-uploaded custom audio files override any built-in slot cleanly.
  * - Keeps procedural Web Audio fallbacks if decoding fails before user gesture.
  */
@@ -701,30 +700,21 @@ export class ShooterAudio {
   }
 
   public playTargetDown() {
-    this.ensureContext();
-    if (
-      this.playAsset('explosion_far', {
-        volume: 0.56,
-        duration: 2.5,
-        fadeOut: 0.85,
-      })
-    ) {
-      return;
-    }
     const ctx = this.ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
+    if (!ctx) return;
+    // Clean subtle knockout confirmation tick (explosion WAV removed per user request)
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(34, now + 0.26);
-    gain.gain.setValueAtTime(0.26, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.11);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.3);
+    osc.stop(now + 0.13);
   }
 
   public playReload(weaponId?: WeaponId, reloadDurationSec = 1.25) {

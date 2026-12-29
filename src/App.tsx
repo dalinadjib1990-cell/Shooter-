@@ -21,11 +21,13 @@ import {
 } from 'lucide-react';
 import { AssetAuditModal } from './components/AssetAuditModal';
 import { BottomDock } from './components/BottomDock';
+import { MissionSelectModal } from './components/MissionSelectModal';
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { SplashEntryScreen } from './components/SplashEntryScreen';
 import { UnityExportModal } from './components/UnityExportModal';
 import { usePWAInstall } from './components/usePWAInstall';
 import { WorldSelectorModal } from './components/WorldSelectorModal';
+import { MISSION_ORDER, type MissionId } from './three/missionSystem';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
 import { type WorldId } from './three/worldManager';
 import { type AnimationSlot, type AudioSlot, type SceneSnapshot } from './types';
@@ -46,6 +48,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [worldsOpen, setWorldsOpen] = useState(false);
+  const [missionsOpen, setMissionsOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.16);
   const [musicOn, setMusicOn] = useState(true);
@@ -493,15 +496,95 @@ export default function App() {
             )}
           </div>
 
-          {/* Ephemeral Floating Combo / Headshot Callout (appears only during active hits!) */}
+          {/* Ephemeral Floating Combo / Headshot / Cover / CQC Callouts */}
+          {snapshot.playHud.bossNameAr && snapshot.playHud.bossHealth !== undefined && snapshot.playHud.bossMaxHealth && (
+            <div className="fixed top-11 left-1/2 -translate-x-1/2 z-20 pointer-events-none w-56 sm:w-72 rounded-xl bg-[rgba(18,8,14,0.88)] border border-rose-500/60 px-2.5 py-1.5 shadow-lg">
+              <div className="flex items-center justify-between text-[10px] font-extrabold text-rose-200 mb-1">
+                <span className="truncate">{snapshot.playHud.bossNameAr}</span>
+                <span className="tabular-nums">{Math.max(0, snapshot.playHud.bossHealth)}/{snapshot.playHud.bossMaxHealth}</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-l from-rose-500 to-amber-400 transition-all duration-150"
+                  style={{ width: `${Math.max(0, Math.min(100, (snapshot.playHud.bossHealth / Math.max(1, snapshot.playHud.bossMaxHealth)) * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
+          {!snapshot.playHud.bossNameAr && snapshot.playHud.missionWaveIndex && snapshot.playHud.missionWaveTotal && (
+            <div className="fixed top-10.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-[rgba(12,16,24,0.82)] border border-amber-400/35 text-amber-200 text-[10px] font-bold whitespace-nowrap">
+              {snapshot.playHud.missionNameAr} • موجة {snapshot.playHud.missionWaveIndex}/{snapshot.playHud.missionWaveTotal}
+            </div>
+          )}
+          {snapshot.playHud.inCover && (
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3 py-1 rounded-full bg-sky-500/85 text-[#0c0f14] text-[10px] font-extrabold shadow-lg">
+              {snapshot.playHud.coverPeeking ? 'إطلاق من الغطاء' : 'محتمي بالغطاء'}
+            </div>
+          )}
+          {snapshot.playHud.cqcPrompt && !snapshot.playHud.inCover && snapshot.playHud.health > 0 && (
+            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3 py-1 rounded-full bg-amber-400 text-[#0c0f14] text-[10px] font-extrabold shadow-lg">
+              عدو قريب — قتال يدوي!
+            </div>
+          )}
           {snapshot.playHud.comboStep > 1 && snapshot.playHud.comboChainName && (
-            <div className="fixed top-11 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-amber-500/90 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
+            <div className="fixed top-18 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-amber-500/90 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
               {snapshot.playHud.comboChainName} ×{snapshot.playHud.comboStep}
             </div>
           )}
           {snapshot.playHud.lastHitHeadshot && snapshot.playHud.hitFlash && (
-            <div className="fixed top-18 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-yellow-300 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
+            <div className="fixed top-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-yellow-300 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
               إصابة رأس! -{snapshot.playHud.lastDamageDealt}
+            </div>
+          )}
+
+          {/* Mission Victory Overlay */}
+          {snapshot.playHud.missionVictory && snapshot.playHud.health > 0 && (
+            <div
+              dir="rtl"
+              className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4 pointer-events-auto"
+            >
+              <div className="w-full max-w-sm rounded-2xl bg-[#0e121c] border border-emerald-400/55 p-5 sm:p-6 text-center shadow-2xl">
+                <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center">
+                  <Trophy className="w-6 h-6 text-emerald-400" />
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white mb-1">
+                  اكتملت المهمة!
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 mb-4">
+                  {snapshot.playHud.missionNameAr} — النقاط: <span className="text-amber-300 font-bold tabular-nums">{snapshot.playHud.score}</span>
+                </p>
+                <div className="flex flex-col gap-2">
+                  {(() => {
+                    const curIdx = MISSION_ORDER.indexOf(snapshot.playHud.missionId as MissionId);
+                    const nextId = curIdx >= 0 && curIdx < MISSION_ORDER.length - 1 ? MISSION_ORDER[curIdx + 1] : null;
+                    return nextId ? (
+                      <button
+                        type="button"
+                        onClick={() => void managerRef.current?.startMission(nextId)}
+                        className="w-full py-3 rounded-xl bg-gradient-to-b from-amber-400 to-amber-600 text-[#0c0f14] font-extrabold text-sm cursor-pointer"
+                      >
+                        المهمة التالية
+                      </button>
+                    ) : null;
+                  })()}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => managerRef.current?.replayMatch()}
+                      className="flex-1 py-2.5 rounded-xl bg-white/10 border border-white/15 text-slate-100 font-bold text-xs cursor-pointer"
+                    >
+                      إعادة المهمة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMissionsOpen(true)}
+                      className="flex-1 py-2.5 rounded-xl bg-emerald-600/80 text-white font-bold text-xs cursor-pointer"
+                    >
+                      قائمة المهمات
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -595,6 +678,8 @@ export default function App() {
               onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
               onToggleCombatMode={() => managerRef.current?.toggleCombatMode()}
               onOpenWorlds={() => setWorldsOpen(true)}
+              onOpenMissions={() => setMissionsOpen(true)}
+              onCoverAction={() => managerRef.current?.triggerCoverAction()}
               onSpawnEnemy={(t, r, c) => void managerRef.current?.spawnTestEnemy(t, r, c)}
               onResetSquad={() => void managerRef.current?.spawnDefaultEnemySquad()}
               onDamageEnemy={() => managerRef.current?.damageNearestEnemy(35)}
@@ -765,6 +850,22 @@ export default function App() {
         />
       )}
 
+      {/* Independent Cover Fire Missions Modal */}
+      {snapshot && (
+        <MissionSelectModal
+          open={missionsOpen}
+          activeMissionId={snapshot.playHud.missionId}
+          loading={Boolean(snapshot.playHud.worldLoading)}
+          onSelectMission={(id) => {
+            setMissionsOpen(false);
+            setSplashOpen(false);
+            void ensureFullscreenLandscape();
+            void managerRef.current?.startMission(id);
+          }}
+          onClose={() => setMissionsOpen(false)}
+        />
+      )}
+
       {/* Fullscreen Splash / Entry Screen with User Artwork, Waiting Music & PWA Install */}
       {splashOpen && (
         <SplashEntryScreen
@@ -772,6 +873,10 @@ export default function App() {
           onToggleMusic={handleToggleSplashMusic}
           onEnsureMusicStarted={handleEnsureMusicStarted}
           onStartPlay={handleStartPlayFromSplash}
+          onOpenMissions={() => {
+            setSplashOpen(false);
+            setMissionsOpen(true);
+          }}
           onOpenStudio={handleOpenStudioFromSplash}
           isInstalled={pwa.isInstalled}
           isIOS={pwa.isIOS}

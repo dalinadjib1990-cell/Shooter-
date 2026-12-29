@@ -248,6 +248,9 @@ export interface EnemyInstance {
   comboUsed: number;
   materials: THREE.MeshStandardMaterial[];
   deathCleanupTimer: number;
+  tactic?: 'cover' | 'flank' | 'suppress' | 'rush';
+  isBoss?: boolean;
+  bossNameAr?: string;
 }
 
 const _e = new THREE.Euler();
@@ -807,14 +810,24 @@ export class EnemyManager {
     archetype: EnemyArchetypeId,
     pos: THREE.Vector3,
     role?: EnemyCombatRole,
+    opts?: {
+      isBoss?: boolean;
+      bossNameAr?: string;
+      bossHp?: number;
+      tactic?: 'cover' | 'flank' | 'suppress' | 'rush';
+    },
   ): Promise<EnemyInstance | null> {
     const spec = ENEMY_ARCHETYPES[archetype];
     const tpl = await this.loadTemplate(archetype);
     if (!tpl) return null;
 
     const finalRole: EnemyCombatRole = role ?? spec.defaultRole;
+    const isBoss = Boolean(opts?.isBoss);
     const group = new THREE.Group();
     group.position.set(pos.x, 0, pos.z);
+    if (isBoss) {
+      group.scale.setScalar(1.28);
+    }
 
     // Clone rigged hierarchy safely via SkeletonUtils (shared geometry, independent skeleton!)
     const modelRoot = SkeletonUtils.clone(tpl.prototype);
@@ -897,6 +910,17 @@ export class EnemyManager {
 
     this.scene.add(group);
 
+    // Hide tiny overhead bar for bosses (they get a dedicated cinematic Boss Health Bar!)
+    if (isBoss) {
+      hbGroup.visible = false;
+      materials.forEach((m) => {
+        m.emissive.setHex(0x881337);
+        m.emissiveIntensity = 0.22;
+      });
+    }
+
+    const maxHp = opts?.bossHp ?? spec.maxHealth;
+
     const enemy: EnemyInstance = {
       id: this.nextId++,
       archetype,
@@ -909,12 +933,12 @@ export class EnemyManager {
       currentClip: 'idle',
       healthBarFill: fillMesh,
       healthBarGroup: hbGroup,
-      health: spec.maxHealth,
-      maxHealth: spec.maxHealth,
-      ammo: spec.magSize,
+      health: maxHp,
+      maxHealth: maxHp,
+      ammo: isBoss ? Math.max(spec.magSize, 26) : spec.magSize,
       state: 'idle',
-      stateTimer: 1.2 + Math.random() * 1.4,
-      attackCooldown: 0.6 + Math.random() * 0.9,
+      stateTimer: 1.0 + Math.random() * 1.2,
+      attackCooldown: 0.55 + Math.random() * 0.75,
       staggerTimer: 0,
       hitFlashTimer: 0,
       patrolAnchor: pos.clone(),
@@ -927,10 +951,23 @@ export class EnemyManager {
       comboUsed: 0,
       materials,
       deathCleanupTimer: 0,
+      tactic: opts?.tactic ?? (finalRole === 'melee' ? 'rush' : 'cover'),
+      isBoss,
+      bossNameAr: opts?.bossNameAr,
     };
 
     this.enemies.push(enemy);
     return enemy;
+  }
+
+  public getActiveBoss(): { nameAr: string; health: number; maxHealth: number } | null {
+    const boss = this.enemies.find((e) => e.alive && e.isBoss);
+    if (!boss) return null;
+    return {
+      nameAr: boss.bossNameAr ?? boss.spec.ar,
+      health: boss.health,
+      maxHealth: boss.maxHealth,
+    };
   }
 
   public async spawnWaveDefault(spawnPoints?: THREE.Vector3[]): Promise<void> {
@@ -1056,11 +1093,11 @@ export class EnemyManager {
       // Face floating health bar toward camera
       e.healthBarGroup.lookAt(cameraPos);
 
-      // Flash feedback on damage
+      // Flash feedback on damage (restores boss crimson rim when flash fades)
       if (e.hitFlashTimer > 0) {
         e.hitFlashTimer -= dt;
-        const em = e.hitFlashTimer > 0 ? 0xff4422 : 0x000000;
-        const ei = e.hitFlashTimer > 0 ? 0.55 : 0;
+        const em = e.hitFlashTimer > 0 ? 0xff4422 : e.isBoss ? 0x881337 : 0x000000;
+        const ei = e.hitFlashTimer > 0 ? 0.55 : e.isBoss ? 0.22 : 0;
         e.materials.forEach((m) => {
           m.emissive.setHex(em);
           m.emissiveIntensity = ei;
@@ -1179,6 +1216,17 @@ export class EnemyManager {
           const sideSign = e.id % 2 === 0 ? 1 : -1;
           moveAlong(-nz * sideSign * 0.8 + nx * 0.35, nx * sideSign * 0.8 + nz * 0.35, e.spec.moveSpeed * 0.88);
           this.playClip(e, 'strafe');
+        } else if (e.tactic === 'flank' && dist > 4.2 && dist < 16.5 && activeAttackers >= 1) {
+          // Active flanking maneuver curving diagonally around player's cover!
+          const sideSign = e.id % 2 === 0 ? 1 : -1;
+          moveAlong(-nz * sideSign * 0.72 + nx * 0.45, nx * sideSign * 0.72 + nz * 0.45, e.spec.moveSpeed * 1.05);
+          this.playClip(e, 'run');
+          if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS + 1) {
+            activeAttackers += 1;
+            e.attackCooldown = e.spec.fireInterval * 1.15;
+            const spread = new THREE.Vector3((Math.random() - 0.5) * 0.8, 0, (Math.random() - 0.5) * 0.8);
+            this.onEnemyShoot?.(eyeFrom, eyeTo.clone().add(spread), e.spec.damage, e.spec.isRobot);
+          }
         } else if (dist > e.spec.preferredRange + 2.2) {
           // Advance toward shooting range
           e.state = 'chase';
@@ -1191,14 +1239,19 @@ export class EnemyManager {
           this.playClip(e, 'strafe');
         } else {
           // Hold firing stance or strafe subtly while obeying attack token limiter
-          if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
+          const isSuppress = e.tactic === 'suppress' || e.isBoss;
+          const cap = isSuppress ? MAX_ATTACKERS + 1 : MAX_ATTACKERS;
+          if (e.attackCooldown <= 0 && activeAttackers < cap) {
             activeAttackers += 1;
             e.state = 'fire';
             e.ammo -= 1;
-            e.attackCooldown = e.spec.fireInterval * (0.9 + Math.random() * 0.35);
+            e.attackCooldown =
+              e.spec.fireInterval *
+              (isSuppress ? 0.68 : 0.9) *
+              (0.9 + Math.random() * 0.3);
             this.playClip(e, 'fire', 0.06);
             const from = eyeFrom;
-            const spreadAmt = e.spec.spread;
+            const spreadAmt = isSuppress ? e.spec.spread * 1.25 : e.spec.spread;
             const spread = new THREE.Vector3(
               (Math.random() - 0.5) * spreadAmt,
               (Math.random() - 0.5) * (spreadAmt * 0.5),
@@ -1208,6 +1261,11 @@ export class EnemyManager {
             this.onEnemyShoot?.(from, to, e.spec.damage, e.spec.isRobot);
           } else {
             e.state = 'aim';
+            // Subtle cover-peek strafe sway so enemies aren't static statues
+            if (e.tactic === 'cover') {
+              const sway = Math.sin(performance.now() * 0.0018 + e.id) > 0 ? 1 : -1;
+              moveAlong(-nz * sway * 0.28, nx * sway * 0.28, e.spec.moveSpeed * 0.32);
+            }
             this.playClip(e, 'aim');
           }
         }

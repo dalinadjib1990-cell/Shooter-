@@ -367,6 +367,22 @@ export interface PlayHudState {
   activeWorldId?: string;
   worldLoading?: boolean;
   lastHitHeadshot?: boolean;
+  // Cover Shooter & Mission Progression fields
+  inCover?: boolean;
+  coverPeeking?: boolean;
+  coverNearby?: boolean;
+  nextCoverAvailable?: boolean;
+  coverKind?: 'sandbag' | 'wall' | 'barrier' | 'vehicle';
+  cqcPrompt?: boolean;
+  missionId?: string;
+  missionNameAr?: string;
+  missionWaveIndex?: number;
+  missionWaveTotal?: number;
+  missionObjectiveAr?: string;
+  missionVictory?: boolean;
+  bossNameAr?: string;
+  bossHealth?: number;
+  bossMaxHealth?: number;
 }
 
 export interface PoseReport {

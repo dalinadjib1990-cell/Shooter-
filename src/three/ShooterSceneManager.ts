@@ -38,6 +38,15 @@ import { EnemyManager, type EnemyArchetypeId, type EnemyCombatRole } from './ene
 import { GamepadController, type GamepadAction, type GamepadBindings } from './gamepadController';
 import { WORLD_CATALOG, WorldManager, type WorldId } from './worldManager';
 import {
+  buildCoverNodes,
+  buildMissionCoverMeshes,
+  findNearestCoverNode,
+  findNextCoverNode,
+  isShotBlockedByCover,
+  type CoverNode,
+} from './coverSystem';
+import { MISSION_CATALOG, type MissionId } from './missionSystem';
+import {
   resetRigToRestPose,
   retargetAnimationClip,
   type RigSnapshot,
@@ -136,9 +145,20 @@ export class ShooterSceneManager {
   private readonly studioGroup = new THREE.Group();
   private readonly arenaGroup = new THREE.Group();
   private readonly customWorldGroup = new THREE.Group();
+  private readonly missionCoverGroup = new THREE.Group();
   private readonly worldManager = new WorldManager();
   private activeWorldId: WorldId = 'training_arena';
   private worldColliders: THREE.Box3[] = [];
+  private missionCoverColliders: THREE.Box3[] = [];
+  private coverNodes: CoverNode[] = [];
+  private activeCover: CoverNode | null = null;
+  private coverSlideOffset = 0;
+  private coverDashTarget: CoverNode | null = null;
+  private readonly coverMarkerMesh: THREE.Mesh;
+  private activeMissionId: MissionId | null = null;
+  private missionWaveIndex = 0;
+  private missionVictory = false;
+  private missionWaveSpawning = false;
   private worldSpawnPoints: THREE.Vector3[] = [];
   private activeArenaRadius = 19.2;
   private readonly turntableDisc: THREE.Mesh;
@@ -408,8 +428,21 @@ export class ShooterSceneManager {
         this.audio.playShoot(isRobot ? 'bullpup' : 'smg');
         const dir = to.clone().sub(from).normalize();
         this.vfx.triggerMuzzleFlash(from, dir);
+
+        // Real cover protection: ducking behind sandbag/wall/vehicle intercepts incoming shots!
+        const isPeeking = this.virtualAim || this.virtualFireHold;
+        if (isShotBlockedByCover(from, this.activeCover, isPeeking) && this.activeCover) {
+          const hitPt = this.activeCover.position
+            .clone()
+            .addScaledVector(this.activeCover.normal, -0.58)
+            .add(new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.72 + Math.random() * 0.35, 0));
+          this.vfx.spawnCoverDust(hitPt);
+          this.camShake = Math.max(this.camShake, 0.03);
+          return;
+        }
+
         // Only register damage if shot actually lands near player body
-        const distToPlayer = to.distanceTo(this.playerPos.clone().add(new THREE.Vector3(0, 1.25, 0)));
+        const distToPlayer = to.distanceTo(this.playerPos.clone().add(new THREE.Vector3(0, isPeeking ? 1.25 : 1.05, 0)));
         if (distToPlayer < 1.15) {
           this.applyIncomingPlayerDamage(damage);
         }
@@ -422,9 +455,10 @@ export class ShooterSceneManager {
       },
       onEnemyDefeated: () => {
         this.playHud.score += 150;
-        this.audio.playTargetDown();
         this.playHud.enemiesAlive = this.enemyManager.aliveCount;
         this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+        this.syncBossHud();
+        this.checkMissionWaveAdvance();
         this.emitState();
       },
     });
@@ -578,8 +612,25 @@ export class ShooterSceneManager {
     this.buildArena();
     this.arenaGroup.visible = false;
     this.customWorldGroup.visible = false;
+    this.missionCoverGroup.visible = false;
     this.scene.add(this.arenaGroup);
     this.scene.add(this.customWorldGroup);
+    this.scene.add(this.missionCoverGroup);
+
+    // Lightweight world-space tactical cover ring beacon
+    const covGeo = new THREE.RingGeometry(0.46, 0.58, 24);
+    covGeo.rotateX(-Math.PI / 2);
+    const covMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.coverMarkerMesh = new THREE.Mesh(covGeo, covMat);
+    this.coverMarkerMesh.position.y = 0.035;
+    this.coverMarkerMesh.visible = false;
+    this.scene.add(this.coverMarkerMesh);
 
     // Add VFX system
     this.scene.add(this.vfx.group);
@@ -1740,6 +1791,7 @@ export class ShooterSceneManager {
       this.studioGroup.visible = false;
       this.arenaGroup.visible = this.activeWorldId === 'training_arena';
       this.customWorldGroup.visible = this.activeWorldId !== 'training_arena';
+      this.missionCoverGroup.visible = Boolean(this.activeMissionId);
       const wSpec = WORLD_CATALOG[this.activeWorldId];
       this.activeArenaRadius = wSpec.arenaRadius;
       this.controls.enabled = false;
@@ -1800,6 +1852,8 @@ export class ShooterSceneManager {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;
       this.customWorldGroup.visible = false;
+      this.missionCoverGroup.visible = false;
+      this.coverMarkerMesh.visible = false;
       this.scene.background = new THREE.Color(0x0c0f14);
       this.controls.enabled = true;
       this.controls.autoRotate = !this.isSoftwareGl && this.autoRotate;
@@ -1873,7 +1927,249 @@ export class ShooterSceneManager {
   }
 
   private getActiveColliders(): THREE.Box3[] {
-    return this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
+    const base = this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
+    return this.missionCoverColliders.length > 0 ? [...base, ...this.missionCoverColliders] : base;
+  }
+
+  private clearMissionCoverProps(): void {
+    const kids = [...this.missionCoverGroup.children];
+    for (const child of kids) {
+      this.missionCoverGroup.remove(child);
+    }
+    this.missionCoverColliders = [];
+  }
+
+  private rebuildCoverNodes(hints = this.activeMissionId ? MISSION_CATALOG[this.activeMissionId].missionCovers : []): void {
+    const base = this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
+    this.coverNodes = buildCoverNodes(base, hints);
+  }
+
+  private syncBossHud(): void {
+    const boss = this.enemyManager.getActiveBoss();
+    if (boss) {
+      this.playHud.bossNameAr = boss.nameAr;
+      this.playHud.bossHealth = boss.health;
+      this.playHud.bossMaxHealth = boss.maxHealth;
+    } else {
+      this.playHud.bossNameAr = undefined;
+      this.playHud.bossHealth = undefined;
+      this.playHud.bossMaxHealth = undefined;
+    }
+  }
+
+  private syncMissionHud(): void {
+    if (!this.activeMissionId) {
+      this.playHud.missionId = undefined;
+      this.playHud.missionNameAr = undefined;
+      this.playHud.missionWaveIndex = undefined;
+      this.playHud.missionWaveTotal = undefined;
+      this.playHud.missionObjectiveAr = undefined;
+      this.playHud.missionVictory = false;
+      return;
+    }
+    const spec = MISSION_CATALOG[this.activeMissionId];
+    const wave = spec.waves[Math.min(this.missionWaveIndex, spec.waves.length - 1)];
+    this.playHud.missionId = spec.id;
+    this.playHud.missionNameAr = spec.nameAr;
+    this.playHud.missionWaveIndex = this.missionWaveIndex + 1;
+    this.playHud.missionWaveTotal = spec.waves.length;
+    this.playHud.missionObjectiveAr = wave.objectiveAr;
+    this.playHud.missionVictory = this.missionVictory;
+  }
+
+  private async spawnMissionWave(missionId: MissionId, waveIdx: number): Promise<void> {
+    const spec = MISSION_CATALOG[missionId];
+    const wave = spec.waves[waveIdx];
+    if (!wave) return;
+    this.missionWaveSpawning = true;
+    this.playHud.enemyLoading = true;
+    this.playHud.activeAction = wave.labelAr;
+    this.emitState();
+
+    this.enemyManager.clearAll();
+    await Promise.all(
+      wave.units.map((u) =>
+        this.enemyManager.spawnEnemy(u.archetype, new THREE.Vector3(u.x, 0, u.z), u.role, {
+          isBoss: u.isBoss,
+          bossNameAr: u.bossNameAr,
+          bossHp: u.bossHp,
+          tactic: u.tactic,
+        }),
+      ),
+    );
+    this.missionWaveSpawning = false;
+    this.playHud.enemyLoading = false;
+    this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+    this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+    this.syncBossHud();
+    this.syncMissionHud();
+    this.emitState();
+  }
+
+  private checkMissionWaveAdvance(): void {
+    if (!this.activeMissionId || this.missionWaveSpawning || this.missionVictory) return;
+    if (this.enemyManager.aliveCount > 0) return;
+
+    const spec = MISSION_CATALOG[this.activeMissionId];
+    const nextWaveIdx = this.missionWaveIndex + 1;
+    if (nextWaveIdx < spec.waves.length) {
+      this.missionWaveIndex = nextWaveIdx;
+      this.playHud.activeAction = `تقدّم نحو: ${spec.waves[nextWaveIdx].labelAr}`;
+      this.syncMissionHud();
+      this.missionWaveSpawning = true;
+      window.setTimeout(() => {
+        if (!this.disposed && this.activeMissionId === spec.id && !this.isDeadState) {
+          void this.spawnMissionWave(spec.id, nextWaveIdx);
+        }
+      }, 1150);
+    } else {
+      this.missionVictory = true;
+      this.playHud.score += 500;
+      this.playHud.activeAction = 'انتصار! اكتملت المهمة';
+      this.syncMissionHud();
+      this.emitState();
+    }
+  }
+
+  /**
+   * Starts an independent Cover Fire-style linear/semi-linear mission reusing real 3D worlds & assets.
+   */
+  public async startMission(id: MissionId): Promise<void> {
+    const spec = MISSION_CATALOG[id];
+    this.activeMissionId = id;
+    this.missionWaveIndex = 0;
+    this.missionVictory = false;
+    this.activeCover = null;
+    this.coverDashTarget = null;
+    this.coverSlideOffset = 0;
+
+    if (this.mode !== 'play') {
+      this.setMode('play');
+    }
+
+    this.playHud.worldLoading = true;
+    this.loadingLabel = `جارٍ تجهيز المهمة: ${spec.nameAr}...`;
+    this.emitState();
+
+    try {
+      const worldRes = await this.worldManager.loadWorld(spec.worldId, this.customWorldGroup, this.maxAnisotropy);
+      this.activeWorldId = spec.worldId;
+      this.worldColliders = worldRes.colliders;
+      this.worldSpawnPoints = worldRes.spawnPoints;
+      this.activeArenaRadius = worldRes.spec.arenaRadius;
+      this.playHud.activeWorldId = spec.worldId;
+
+      this.arenaGroup.visible = spec.worldId === 'training_arena';
+      this.customWorldGroup.visible = spec.worldId !== 'training_arena';
+      this.missionCoverGroup.visible = true;
+
+      this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
+      this.scene.background = new THREE.Color(spec.skyColor);
+
+      this.clearMissionCoverProps();
+      this.missionCoverColliders = buildMissionCoverMeshes(spec.missionCovers, this.missionCoverGroup);
+      this.rebuildCoverNodes(spec.missionCovers);
+
+      // Place player cleanly at lane entry & auto-arm primary rifle for Cover Fire combat
+      this.isDeadState = false;
+      this.isPlaying = true;
+      this.hitStopTimer = 0;
+      this.activeStrike = null;
+      this.virtualBlock = false;
+      this.virtualFireHold = false;
+      this.virtualAim = false;
+      this.virtualCrouch = false;
+      this.virtualCrawl = false;
+      this.virtualSprint = false;
+      this.combat.reset();
+      this.playerPos.set(spec.playerStart.x, 0, spec.playerStart.z);
+      this.playerVel.set(0, 0, 0);
+      this.playerYaw = spec.playerStart.yaw;
+      this.playerGrounded = true;
+      this.camOrbitYaw = Math.PI;
+      this.camOrbitPitch = 0.22;
+      if (this.charWrapper) {
+        this.charWrapper.position.copy(this.playerPos);
+        this.charWrapper.rotation.y = this.playerYaw;
+      }
+
+      if (this.combatMode !== 'armed') {
+        this.setCombatMode('armed');
+      }
+      this.magAmmoMap = this.createInitialMagAmmo();
+      this.reserveAmmoMap = this.createInitialReserveAmmo();
+      this.syncAmmoHud();
+      this.playHud.health = this.playHud.maxHealth;
+      this.playHud.score = 0;
+      this.resetTargets();
+      this.audio.startFightMusic();
+
+      this.syncMissionHud();
+      await this.spawnMissionWave(id, 0);
+      this.lastNotice = `المهمة: ${spec.nameAr}`;
+    } catch {
+      this.lastError = `تعذّر تحميل المهمة: ${spec.nameAr}`;
+    } finally {
+      this.playHud.worldLoading = false;
+      this.loadingLabel = null;
+      this.emitState();
+    }
+  }
+
+  public exitCover(): void {
+    this.activeCover = null;
+    this.coverDashTarget = null;
+    this.coverSlideOffset = 0;
+    this.playHud.inCover = false;
+    this.playHud.coverPeeking = false;
+    this.emitState();
+  }
+
+  /**
+   * Smart contextual Cover Fire button:
+   *  - Near cover -> snaps cleanly INTO cover (crouched & protected from gunfire)
+   *  - In cover with next cover ahead -> tactical cover-to-cover dash!
+   *  - In cover with no next cover -> cleanly exits cover
+   */
+  public triggerCoverAction(): void {
+    if (this.mode !== 'play' || this.isDeadState || this.virtualCrawl) return;
+    if (this.coverNodes.length === 0) {
+      this.rebuildCoverNodes();
+    }
+
+    if (this.activeCover) {
+      _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)).normalize();
+      const next = findNextCoverNode(this.coverNodes, this.activeCover, _forward, 10.5);
+      if (next) {
+        this.coverDashTarget = next;
+        this.activeCover = null;
+        this.coverSlideOffset = 0;
+        this.playHud.inCover = false;
+        this.playHud.activeAction = 'انتقال سريع للغطاء';
+        this.playClipById(this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.08, false, 1.35);
+      } else {
+        this.exitCover();
+        this.playHud.activeAction = 'خروج من الغطاء';
+      }
+      this.emitState();
+      return;
+    }
+
+    const nearest = findNearestCoverNode(this.coverNodes, this.playerPos, 3.6);
+    if (nearest) {
+      this.activeCover = nearest;
+      this.coverDashTarget = null;
+      this.coverSlideOffset = 0;
+      this.virtualCrouch = false;
+      this.playHud.inCover = true;
+      this.playHud.coverKind = nearest.kind;
+      this.playHud.activeAction = 'احتماء بالغطاء';
+      this.audio.playSwingWhoosh(0.45);
+      this.emitState();
+    } else {
+      // Fallback: crouch cleanly if no barrier right beside player
+      this.setVirtualCrouch(!this.virtualCrouch);
+    }
   }
 
   public getActiveWorldId(): WorldId {
@@ -1902,7 +2198,14 @@ export class ShooterSceneManager {
         this.scene.background = new THREE.Color(spec.skyColor);
       }
 
-      // Safe ground spawn clear of colliders
+      // Safe ground spawn clear of colliders & rebuild cover nodes for free-roam world
+      this.activeMissionId = null;
+      this.missionVictory = false;
+      this.clearMissionCoverProps();
+      this.activeCover = null;
+      this.coverDashTarget = null;
+      this.rebuildCoverNodes([]);
+      this.syncMissionHud();
       this.playerPos.set(spec.playerSpawn.x, 0, spec.playerSpawn.z);
       this.playerVel.set(0, 0, 0);
       this.playerYaw = spec.playerSpawn.yaw;
@@ -2952,11 +3255,17 @@ export class ShooterSceneManager {
   }
 
   public replayMatch(): void {
+    if (this.activeMissionId) {
+      void this.startMission(this.activeMissionId);
+      return;
+    }
     const wSpec = WORLD_CATALOG[this.activeWorldId];
     this.isDeadState = false;
     this.isPlaying = true;
     this.hitStopTimer = 0;
     this.activeStrike = null;
+    this.activeCover = null;
+    this.coverDashTarget = null;
     this.virtualBlock = false;
     this.virtualFireHold = false;
     this.virtualAim = false;
@@ -3077,6 +3386,9 @@ export class ShooterSceneManager {
 
     const origin = this.getMuzzleWorldPos();
     this.vfx.triggerMuzzleFlash(origin, _forward);
+    if (this.weaponClass === 'firearm') {
+      this.vfx.spawnShellCasing(origin, _forward);
+    }
 
     if (this.mode === 'play') {
       const pelletCount = Math.max(1, spec.pellets);
@@ -3622,7 +3934,55 @@ export class ShooterSceneManager {
         this.activeStrike = null;
       }
     }
-    if (hasInput) {
+    // --- Intelligent Cover-to-Cover Dash & In-Cover Lateral Slide ---
+    if (this.coverDashTarget && !this.isDeadState) {
+      const target = this.coverDashTarget.position;
+      const dx = target.x - this.playerPos.x;
+      const dz = target.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= 0.38) {
+        this.playerPos.x = target.x;
+        this.playerPos.z = target.z;
+        this.activeCover = this.coverDashTarget;
+        this.coverDashTarget = null;
+        this.coverSlideOffset = 0;
+        this.playerVel.x = 0;
+        this.playerVel.z = 0;
+        this.playHud.inCover = true;
+        this.playHud.coverKind = this.activeCover.kind;
+        this.playHud.activeAction = 'محتمي بالغطاء';
+      } else {
+        const dashSpd = 10.6;
+        this.playerVel.x = (dx / d) * dashSpd;
+        this.playerVel.z = (dz / d) * dashSpd;
+        this.playerYaw = Math.atan2(dx, dz);
+      }
+    } else if (this.activeCover && !this.isDeadState) {
+      const isPeeking = this.virtualAim || this.virtualFireHold;
+      this.playHud.inCover = true;
+      this.playHud.coverPeeking = isPeeking;
+      // Lateral slide along cover tangent + pull-back to exit cover
+      const sideInput = _moveDir.dot(this.activeCover.tangent);
+      const pullInput = _moveDir.dot(this.activeCover.normal);
+      if (hasInput && pullInput > 0.72) {
+        this.exitCover();
+      } else {
+        this.coverSlideOffset = THREE.MathUtils.clamp(
+          this.coverSlideOffset + sideInput * 4.2 * dt,
+          -this.activeCover.halfWidth,
+          this.activeCover.halfWidth,
+        );
+        const goalX = this.activeCover.position.x + this.activeCover.tangent.x * this.coverSlideOffset;
+        const goalZ = this.activeCover.position.z + this.activeCover.tangent.z * this.coverSlideOffset;
+        this.playerPos.x = THREE.MathUtils.damp(this.playerPos.x, goalX, 16, dt);
+        this.playerPos.z = THREE.MathUtils.damp(this.playerPos.z, goalZ, 16, dt);
+        this.playerVel.x = 0;
+        this.playerVel.z = 0;
+        // Face forward over cover when peeking/aiming; hug barrier smoothly otherwise
+        const threatYaw = Math.atan2(-this.activeCover.normal.x, -this.activeCover.normal.z);
+        this.playerYaw += (threatYaw - this.playerYaw) * Math.min(1, dt * 16);
+      }
+    } else if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
       _moveDir.normalize();
       const targetVx = _moveDir.x * maxSpeed * mag;
@@ -3713,14 +4073,44 @@ export class ShooterSceneManager {
       }
     }
 
-    // Arena circular boundary (synced with active world radius)
-    const maxPlayerR = this.activeArenaRadius - 0.5;
-    const distSq = this.playerPos.x * this.playerPos.x + this.playerPos.z * this.playerPos.z;
-    if (distSq > maxPlayerR * maxPlayerR) {
-      const len = Math.sqrt(distSq);
-      this.playerPos.x = (this.playerPos.x / len) * maxPlayerR;
-      this.playerPos.z = (this.playerPos.z / len) * maxPlayerR;
+    // Semi-linear tactical corridor clamp during Missions, otherwise circular arena boundary
+    if (this.activeMissionId) {
+      const lb = MISSION_CATALOG[this.activeMissionId].laneBounds;
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, lb.minX, lb.maxX);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, lb.minZ, lb.maxZ);
+    } else {
+      const maxPlayerR = this.activeArenaRadius - 0.5;
+      const distSq = this.playerPos.x * this.playerPos.x + this.playerPos.z * this.playerPos.z;
+      if (distSq > maxPlayerR * maxPlayerR) {
+        const len = Math.sqrt(distSq);
+        this.playerPos.x = (this.playerPos.x / len) * maxPlayerR;
+        this.playerPos.z = (this.playerPos.z / len) * maxPlayerR;
+      }
     }
+
+    // Update Cover Proximity Beacon Ring + Contextual CQC prompt + Boss HP
+    if (this.coverNodes.length === 0) {
+      this.rebuildCoverNodes();
+    }
+    const nearCov = !this.activeCover ? findNearestCoverNode(this.coverNodes, this.playerPos, 3.6) : null;
+    this.playHud.coverNearby = Boolean(nearCov);
+    this.playHud.inCover = Boolean(this.activeCover);
+    this.playHud.coverPeeking = Boolean(this.activeCover && (this.virtualAim || this.virtualFireHold));
+    const nextCov = this.activeCover
+      ? findNextCoverNode(this.coverNodes, this.activeCover, _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)), 10.5)
+      : null;
+    this.playHud.nextCoverAvailable = Boolean(nextCov);
+    const beaconNode = this.activeCover ? nextCov : nearCov;
+    if (beaconNode && !this.isDeadState) {
+      this.coverMarkerMesh.visible = true;
+      this.coverMarkerMesh.position.set(beaconNode.position.x, 0.04, beaconNode.position.z);
+      (this.coverMarkerMesh.material as THREE.MeshBasicMaterial).color.setHex(this.activeCover ? 0xf59e0b : 0x38bdf8);
+    } else {
+      this.coverMarkerMesh.visible = false;
+    }
+    const nearestEnemyDist = this.findNearestAliveEnemy()?.group.position.distanceTo(this.playerPos) ?? 999;
+    this.playHud.cqcPrompt = nearestEnemyDist <= 3.6;
+    this.syncBossHud();
 
     if (nextY <= 0) {
       if (!this.wasGrounded && this.playerVel.y < -6.2 && this.activePreset === 'desert_warrior') {
@@ -3759,6 +4149,12 @@ export class ShooterSceneManager {
         if (this.activePreset === 'desert_warrior') this.playClipById('proc_crawl', 0.2, false, horizSpeed > 0.25 ? 1.15 : 0.05);
         this.playHud.activeAction = 'زحف';
         this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
+      } else if (this.activeCover && !(this.virtualAim || this.virtualFireHold)) {
+        if (this.activePreset === 'desert_warrior') {
+          this.playClipById(this.weaponClass === 'firearm' ? 'pistol_kneel' : 'crouch_idle', 0.14, false, 1.0);
+        }
+        this.playHud.activeAction = 'محتمي بالغطاء';
+        this.playHud.stateName = 'in_cover';
       } else if (this.virtualCrouch) {
         if (this.activePreset === 'desert_warrior') {
           this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
@@ -3824,13 +4220,26 @@ export class ShooterSceneManager {
 
     // Hand-grip / aim alignment runs cleanly after mixer.update inside tick()!
 
-    const camDist = this.virtualAim ? (this.weaponId === 'sniper' ? 2.45 : 3.1) : 4.6;
-    const camHeight = (this.virtualAim ? 1.66 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
-    _camGoalTarget.set(this.playerPos.x, this.playerPos.y + (this.virtualCrawl ? 0.72 : this.virtualCrouch ? 1.08 : 1.38), this.playerPos.z);
+    // Smooth cinematic cover-shooter camera (tighter over-the-shoulder angle when peeking/in cover!)
+    const inLowCover = Boolean(this.activeCover && !(this.virtualAim || this.virtualFireHold));
+    const camDist = this.virtualAim
+      ? (this.weaponId === 'sniper' ? 2.45 : 3.0)
+      : inLowCover
+        ? 3.85
+        : 4.6;
+    const camHeight = (this.virtualAim ? 1.66 : inLowCover ? 1.56 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
+    const shoulderOffset = this.activeCover || this.virtualAim ? 0.58 : 0.0;
+    const rightX = Math.cos(this.camOrbitYaw) * shoulderOffset;
+    const rightZ = -Math.sin(this.camOrbitYaw) * shoulderOffset;
+    _camGoalTarget.set(
+      this.playerPos.x + rightX * 0.45,
+      this.playerPos.y + (this.virtualCrawl ? 0.72 : inLowCover || this.virtualCrouch ? 1.06 : 1.38),
+      this.playerPos.z + rightZ * 0.45,
+    );
     _camGoalPos.set(
-      this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist,
+      this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist + rightX,
       Math.max(0.85, this.playerPos.y + camHeight),
-      this.playerPos.z + Math.cos(this.camOrbitYaw) * camDist,
+      this.playerPos.z + Math.cos(this.camOrbitYaw) * camDist + rightZ,
     );
 
     if (this.camShake > 0) {
@@ -4100,7 +4509,7 @@ export class ShooterSceneManager {
       } else if (e.code === 'KeyQ') {
         this.switchWeaponClass();
       } else if (e.code === 'KeyC') {
-        this.setVirtualCrouch(!this.virtualCrouch);
+        this.triggerCoverAction();
       } else if (e.code === 'KeyZ') {
         this.setVirtualCrawl(!this.virtualCrawl);
       } else if (e.code === 'KeyV') {
