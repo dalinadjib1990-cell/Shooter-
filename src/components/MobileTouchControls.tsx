@@ -24,13 +24,11 @@ interface MobileTouchControlsProps {
   onJump: () => void;
   onDodge: () => void;
   onBlock: (active: boolean) => void;
-  onPunch: () => void;
-  onElbow: () => void;
-  onKick: () => void;
-  onTripleKick: () => void;
-  onBreakdance: () => void;
+  onAttack: () => void;
+  onPowerChargeStart: () => void;
+  onPowerChargeRelease: () => void;
+  onPowerChargeCancel: () => void;
   onGunplay: () => void;
-  onCombo: () => void;
   onAim: (active: boolean) => void;
   onFireHold: (active: boolean) => void;
   onReload: () => void;
@@ -49,13 +47,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onJump,
   onDodge,
   onBlock,
-  onPunch,
-  onElbow,
-  onKick,
-  onTripleKick,
-  onBreakdance,
+  onAttack,
+  onPowerChargeStart,
+  onPowerChargeRelease,
+  onPowerChargeCancel,
   onGunplay,
-  onCombo,
   onAim,
   onFireHold,
   onReload,
@@ -63,9 +59,6 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
-  const kickHoldTimerRef = useRef<number | null>(null);
-  const kickLongFiredRef = useRef(false);
-  const [kickHolding, setKickHolding] = useState(false);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const maxRadius = 42;
 
@@ -108,39 +101,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     onMove(0, 0);
   };
 
-  // Hold Kick >= 320ms => automatic Triple Kick Combo! Tap => alternating Capoeira / Flying Kick.
-  const handleKickDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    kickLongFiredRef.current = false;
-    setKickHolding(true);
-    if (kickHoldTimerRef.current !== null) window.clearTimeout(kickHoldTimerRef.current);
-    kickHoldTimerRef.current = window.setTimeout(() => {
-      kickLongFiredRef.current = true;
-      setKickHolding(false);
-      onTripleKick();
-    }, 320);
-  };
-
-  const handleKickUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (kickHoldTimerRef.current !== null) {
-      window.clearTimeout(kickHoldTimerRef.current);
-      kickHoldTimerRef.current = null;
-    }
-    setKickHolding(false);
-    if (!kickLongFiredRef.current) {
-      onKick();
-    }
-  };
-
-  const handleKickCancel = () => {
-    if (kickHoldTimerRef.current !== null) {
-      window.clearTimeout(kickHoldTimerRef.current);
-      kickHoldTimerRef.current = null;
-    }
-    setKickHolding(false);
-  };
-
+  const powerChargePct = Math.round((hud.powerCharge ?? 0) * 100);
+  const powerCooldownSec = hud.powerCooldown ?? 0;
+  const powerReady = powerCooldownSec <= 0.01;
+  const isPowerCharging = hud.combatState === 'power_charge' || powerChargePct > 0;
   const btnBase =
     'select-none touch-none flex flex-col items-center justify-center rounded-full border text-[10px] font-bold transition-transform active:scale-95 cursor-pointer shadow-lg';
 
@@ -244,7 +208,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           })}
         </div>
 
-        {/* Top utility row: Switch Weapon, Breakdance, Block, Dodge */}
+        {/* Top utility row: Switch Weapon, High/Low Block, Jump/Vault */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
@@ -254,15 +218,6 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           >
             <Repeat className="w-3.5 h-3.5" />
             <span>{WEAPON_SPECS[weaponId].shortAr}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onBreakdance}
-            className={`${btnBase} px-2.5 h-9 sm:h-10 rounded-xl bg-[rgba(14,18,26,0.92)] border-sky-400/50 text-sky-200`}
-            aria-label="بريك دانس قتالي"
-          >
-            <span>بريك دانس</span>
           </button>
 
           <button
@@ -277,7 +232,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             }}
             onPointerLeave={() => onBlock(false)}
             onPointerCancel={() => onBlock(false)}
-            className={`${btnBase} w-11 h-11 ${
+            className={`${btnBase} px-2.5 h-10 sm:h-11 rounded-xl ${
               hud.isBlocking
                 ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
                 : hud.counterReady
@@ -287,53 +242,15 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             aria-label="صد"
           >
             <Shield className="w-3.5 h-3.5" />
-            <span className="leading-none mt-0.5 text-[9px]">صد</span>
+            <span className="leading-none mt-0.5 text-[9px]">
+              {hud.blockLevel === 'low' ? 'صد منخفض' : hud.blockLevel === 'high' ? 'صد عالٍ' : 'صد'}
+            </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onDodge}
-            className={`${btnBase} w-11 h-11 bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200`}
-            aria-label="تفادي"
-          >
-            <Wind className="w-3.5 h-3.5" />
-            <span className="leading-none mt-0.5 text-[9px]">تفادي</span>
-          </button>
-        </div>
-
-        {/* Middle specialty row for unarmed (Elbow + Triple-Kick tip) */}
-        {weaponClass === 'unarmed' && (
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              onClick={onElbow}
-              className={`${btnBase} px-3 h-9 rounded-xl bg-[rgba(14,18,26,0.92)] border-rose-400/45 text-rose-200`}
-              aria-label="ضربة كوع"
-            >
-              <span>ضربة كوع</span>
-            </button>
-            <button
-              type="button"
-              onClick={onPunch}
-              className={`${btnBase} px-3 h-9 rounded-xl ${
-                hud.counterReady
-                  ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                  : 'bg-[rgba(14,18,26,0.92)] border-white/20 text-white'
-              }`}
-              aria-label="لكمات متتابعة"
-            >
-              <span>{hud.counterReady ? 'مضاد بالكوع!' : 'لكمات'}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Main Context-Aware Action Cluster */}
-        <div className="flex items-end gap-2 sm:gap-2.5">
-          {/* Jump / Vault over obstacle */}
           <button
             type="button"
             onClick={onJump}
-            className={`${btnBase} w-12 h-12 ${
+            className={`${btnBase} w-11 h-11 ${
               hud.nearObstacle
                 ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
                 : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
@@ -343,9 +260,36 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             <ArrowUp className="w-4 h-4" />
             <span className="leading-none mt-0.5 text-[9px]">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
           </button>
+        </div>
 
+        {/* Active Combo Chain Tag (compact, only shown when chaining) */}
+        {hud.comboChainName && hud.comboStep > 0 && weaponClass !== 'firearm' && (
+          <div
+            dir="rtl"
+            className="px-2.5 py-0.5 rounded-lg bg-[rgba(14,18,26,0.9)] border border-amber-400/40 text-[10px] font-bold text-amber-300 tabular-nums"
+          >
+            {hud.comboChainName} ×{hud.comboStep}
+          </div>
+        )}
+
+        {/* Main Context-Aware Action Cluster */}
+        <div className="flex items-end gap-2 sm:gap-2.5">
           {weaponClass === 'firearm' ? (
             <>
+              <button
+                type="button"
+                onClick={onDodge}
+                className={`${btnBase} w-11 h-11 ${
+                  hud.dodgeIFrame
+                    ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                    : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+                }`}
+                aria-label="تفادي"
+              >
+                <Wind className="w-4 h-4" />
+                <span className="leading-none mt-0.5 text-[9px]">تفادي</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onGunplay}
@@ -414,69 +358,82 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 <span className="leading-none mt-0.5 text-[11px]">نار</span>
               </button>
             </>
-          ) : weaponClass === 'melee' ? (
-            <>
-              <button
-                type="button"
-                onPointerDown={handleKickDown}
-                onPointerUp={handleKickUp}
-                onPointerLeave={handleKickCancel}
-                onPointerCancel={handleKickCancel}
-                className={`${btnBase} w-13 h-13 ${
-                  kickHolding || hud.tripleKickActive
-                    ? 'bg-amber-400 border-white text-[#0c0f14] scale-105'
-                    : 'bg-[rgba(14,18,26,0.9)] border-amber-400/50 text-amber-200'
-                }`}
-                aria-label="ركلة (اضغط مطولاً لركلة ثلاثية)"
-              >
-                <Zap className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">
-                  {kickHolding ? 'ثلاثية...' : 'ركل / ×3'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onCombo}
-                className={`${btnBase} w-15 h-15 sm:w-16 sm:h-16 bg-amber-500 border-amber-200 text-[#0c0f14]`}
-                aria-label="ضربة سيف وكومبو"
-              >
-                <Swords className="w-6 h-6" />
-                <span className="leading-none mt-0.5 text-[11px]">
-                  {hud.comboStep > 0 ? `سيف ${hud.comboStep}` : 'سيف'}
-                </span>
-              </button>
-            </>
           ) : (
+            /* Streamlined 3-Button Tekken Core: Dodge + Power (Hold to Charge) + Contextual Attack */
             <>
               <button
                 type="button"
-                onPointerDown={handleKickDown}
-                onPointerUp={handleKickUp}
-                onPointerLeave={handleKickCancel}
-                onPointerCancel={handleKickCancel}
-                className={`${btnBase} w-14 h-14 ${
-                  kickHolding || hud.tripleKickActive
-                    ? 'bg-amber-400 border-white text-[#0c0f14] scale-105'
-                    : 'bg-[rgba(14,18,26,0.92)] border-amber-400/55 text-amber-200'
+                onClick={onDodge}
+                className={`${btnBase} w-13 h-13 sm:w-14 sm:h-14 ${
+                  hud.dodgeIFrame
+                    ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                    : 'bg-[rgba(14,18,26,0.92)] border-sky-400/45 text-sky-200'
                 }`}
-                aria-label="ركل بالأرجل — اضغط مطولاً لركلة ثلاثية"
+                aria-label="تفادي اتجاهي"
               >
-                <Zap className="w-4 h-4" />
+                <Wind className="w-4 h-4" />
                 <span className="leading-none mt-0.5 text-[9px]">
-                  {kickHolding || hud.tripleKickActive ? 'ثلاثية!' : 'ركل / ×3'}
+                  {hud.dodgeIFrame ? 'حصانة!' : 'تفادي'}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={onCombo}
-                className={`${btnBase} w-15 h-15 sm:w-16 sm:h-16 bg-amber-500 border-amber-200 text-[#0c0f14]`}
-                aria-label="كومبو قتالي شامل"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onPowerChargeStart();
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  onPowerChargeRelease();
+                }}
+                onPointerLeave={() => onPowerChargeCancel()}
+                onPointerCancel={() => onPowerChargeCancel()}
+                disabled={!powerReady && !isPowerCharging}
+                className={`${btnBase} relative overflow-hidden w-14 h-14 sm:w-15 sm:h-15 ${
+                  isPowerCharging
+                    ? 'bg-rose-500 border-amber-200 text-white scale-105'
+                    : powerReady
+                      ? 'bg-[rgba(14,18,26,0.92)] border-rose-400/60 text-rose-200'
+                      : 'bg-[rgba(14,18,26,0.65)] border-white/10 text-slate-400 opacity-75'
+                }`}
+                aria-label="ضربة قوية (اضغط مطولاً للشحن)"
+              >
+                {isPowerCharging && (
+                  <div
+                    className="absolute inset-x-0 bottom-0 bg-amber-400/45 pointer-events-none"
+                    style={{ height: `${powerChargePct}%` }}
+                  />
+                )}
+                <Zap className="w-4 h-4 relative z-10" />
+                <span className="leading-none mt-0.5 text-[9px] relative z-10 tabular-nums">
+                  {isPowerCharging
+                    ? `${powerChargePct}%`
+                    : powerReady
+                      ? 'قوية'
+                      : `${powerCooldownSec.toFixed(1)}ث`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onAttack}
+                className={`${btnBase} w-16 h-16 sm:w-18 sm:h-18 ${
+                  hud.counterReady
+                    ? 'bg-sky-400 border-white text-[#0c0f14]'
+                    : 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                }`}
+                aria-label="هجوم كومبو سياقي"
               >
                 <Swords className="w-6 h-6" />
-                <span className="leading-none mt-0.5 text-[11px]">
-                  {hud.comboStep > 0 ? `كومبو ${hud.comboStep}` : 'كومبو'}
+                <span className="leading-none mt-0.5 text-[11px] tabular-nums">
+                  {hud.counterReady
+                    ? 'مضاد!'
+                    : hud.comboStep > 0
+                      ? `هجوم ×${hud.comboStep}`
+                      : weaponClass === 'melee'
+                        ? 'خنجر'
+                        : 'هجوم'}
                 </span>
               </button>
             </>

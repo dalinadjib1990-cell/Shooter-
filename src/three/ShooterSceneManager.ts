@@ -58,6 +58,14 @@ import {
   createTurntableTexture,
 } from './textures';
 import { ShooterVFXSystem } from './vfxSystem';
+import {
+  COMBAT_MOVES,
+  DesertWarriorCombatController,
+  classifyStickDirection,
+  type CombatMoveSpec,
+  type CombatSyncEvent,
+  type MoveDirection,
+} from './combatSystem';
 
 interface StoredClipRecord {
   item: ClipItem;
@@ -80,6 +88,9 @@ interface TargetDrone {
   hitFlash: number;
   phase: number;
   radius: number;
+  velX?: number;
+  velZ?: number;
+  staggerTimer?: number;
 }
 
 const _vecA = new THREE.Vector3();
@@ -255,12 +266,17 @@ export class ShooterSceneManager {
   private comboWindowTimer = 0;
   private counterWindowTimer = 0;
   private isDeadState = false;
+  private readonly combat = new DesertWarriorCombatController();
+  private powerChargeHeld = false;
   private activeStrike: {
     id: string;
     damage: number;
     hitStart: number;
     hitEnd: number;
     range: number;
+    arcDot: number;
+    knockback: number;
+    staggerSec: number;
     hitIds: Set<number>;
     duration: number;
     elapsed: number;
@@ -296,6 +312,12 @@ export class ShooterSceneManager {
     stateName: 'idle',
     tripleKickActive: false,
     nearObstacle: false,
+    combatState: 'idle',
+    comboChainName: '',
+    powerCharge: 0,
+    powerCooldown: 0,
+    dodgeIFrame: false,
+    blockLevel: 'none',
   };
 
   private createInitialMagAmmo(): Record<WeaponId, number> {
@@ -688,6 +710,8 @@ export class ShooterSceneManager {
     }
     this.clipRecords = [];
     this.activeClipId = null;
+    this.combat.reset();
+    this.powerChargeHeld = false;
     this.activeStrike = null;
     this.isDeadState = false;
   }
@@ -1611,8 +1635,12 @@ export class ShooterSceneManager {
       t.health = t.maxHealth;
       t.alive = true;
       t.hitFlash = 0;
+      t.velX = 0;
+      t.velZ = 0;
+      t.staggerTimer = 0;
       t.group.visible = true;
       t.group.position.copy(t.basePos);
+      t.group.rotation.set(0, 0, 0);
       t.coreMat.emissive.setHex(0xdc2626);
       t.coreMat.emissiveIntensity = 0.9;
     });
@@ -1870,17 +1898,218 @@ export class ShooterSceneManager {
     this.emitState();
   }
 
+  private getNearestTargetDistance(): number {
+    let best = 999;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      const d = t.group.position.distanceTo(this.playerPos);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  private getCurrentStickDirection(): MoveDirection {
+    let ix = this.virtualMoveX;
+    let iy = this.virtualMoveY;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    return classifyStickDirection(ix, iy);
+  }
+
+  private syncCombatHud(): void {
+    this.playHud.combatState = this.combat.state;
+    this.playHud.comboChainName = this.combat.comboChainLabelAr;
+    this.playHud.comboStep = this.combat.comboStep;
+    this.playHud.powerCharge = this.combat.powerCharge;
+    this.playHud.powerCooldown = this.combat.powerCooldown;
+    this.playHud.dodgeIFrame = this.combat.isDodgeInvulnerable;
+    this.playHud.blockLevel = this.combat.blockLevel;
+    this.playHud.counterReady = this.counterWindowTimer > 0 || this.combat.counterWindowTimer > 0;
+  }
+
+  private executeCombatMove(move: CombatMoveSpec, dir: MoveDirection): void {
+    this.combat.beginMove(move, dir);
+    this.comboStep = this.combat.comboStep;
+    this.comboWindowTimer = 1.35;
+
+    if (move.yawTurnRad) {
+      this.playerYaw += move.yawTurnRad;
+    }
+    if (move.lungeSpeed > 0) {
+      this.playerVel.x += Math.sin(this.playerYaw) * move.lungeSpeed;
+      this.playerVel.z += Math.cos(this.playerYaw) * move.lungeSpeed;
+    }
+
+    if (move.isPower || move.isCounter) {
+      this.vfx.spawnShockwave(this.playerPos, move.vfxColor, move.isPower ? 4.0 : 2.8);
+      this.camShake = Math.max(this.camShake, move.isPower ? 0.24 : 0.16);
+    }
+
+    this.startCombatStrike(
+      move.clipId,
+      move.labelAr,
+      move.isPower ? 'power_attack' : move.isCounter ? 'counter_attack' : move.chainId,
+      move.damage,
+      move.hitStartFrac,
+      move.hitEndFrac,
+      move.durationSec,
+      move.range,
+      move.timeScale,
+      move.arcDot,
+      move.knockback,
+      move.staggerSec,
+    );
+  }
+
+  /**
+   * Unified Contextual Attack (Tekken / Eddy Gordo 1-button core):
+   * - Tap neutral: flowing combo (Punches -> Elbows -> Capoeira -> Breakdance!)
+   * - Forward + Attack: Elbow & lunging Kick
+   * - Back + Attack: Spinning Back Attack
+   * - Left/Right + Attack: Capoeira / Breakdance flow
+   * - Right after Dodge or Block: Counter Attack!
+   * - Buffered via ComboQueue when pressed during active swing!
+   */
+  public triggerContextualAttack(): void {
+    if (this.isDeadState || this.virtualCrawl) return;
+    this.tripleKickQueue = [];
+    this.playHud.tripleKickActive = false;
+
+    const dir = this.getCurrentStickDirection();
+    const wClass = this.weaponClass;
+
+    // Buffer seamlessly if current move hasn't entered cancel window yet
+    if (this.combat.activeMove && !this.combat.canCancelIntoNext) {
+      this.combat.queueAttack(dir, wClass);
+      return;
+    }
+
+    // Consume legacy block counter window too
+    if (this.counterWindowTimer > 0) {
+      this.counterWindowTimer = 0;
+      this.combat.counterWindowTimer = 0.2;
+    }
+
+    const move = this.combat.resolveNextAttack(dir, wClass, this.getNearestTargetDistance());
+    this.executeCombatMove(move, dir);
+  }
+
+  public startPowerCharge(): void {
+    if (this.isDeadState || this.virtualCrawl) return;
+    if (!this.combat.startPowerCharge()) return;
+    this.powerChargeHeld = true;
+    this.tripleKickQueue = [];
+    this.playHud.tripleKickActive = false;
+    this.playHud.stateName = 'power_charge';
+    this.playHud.activeAction = 'شحن الضربة القوية...';
+    this.vfx.spawnShockwave(this.playerPos, 0xf59e0b, 1.8);
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById('mutant_punch', 0.1, true, 0.22);
+    }
+    this.syncCombatHud();
+    this.emitState();
+  }
+
+  public releasePowerCharge(): void {
+    if (!this.powerChargeHeld && !this.combat.isPowerCharging) return;
+    this.powerChargeHeld = false;
+    const comboActive = this.combat.comboStep >= 2 && this.combat.comboResetTimer > 0;
+    const move = this.combat.releasePowerCharge(comboActive);
+    if (move) {
+      this.executeCombatMove(move, this.getCurrentStickDirection());
+    }
+  }
+
+  public cancelPowerCharge(): void {
+    this.powerChargeHeld = false;
+    this.combat.isPowerCharging = false;
+    this.combat.powerCharge = 0;
+    if (this.combat.state === 'power_charge') this.combat.state = 'idle';
+    this.syncCombatHud();
+    this.emitState();
+  }
+
+  /**
+   * Incoming damage resolver honoring timed dodge i-frames (0.06s..0.34s) & high/low block mitigation (70%).
+   */
+  public applyIncomingPlayerDamage(rawAmount: number): { mitigated: number; status: 'dodged' | 'blocked' | 'hit' } {
+    if (this.isDeadState) return { mitigated: 0, status: 'dodged' };
+    if (this.combat.isDodgeInvulnerable) {
+      this.playHud.activeAction = 'تفادي مثالي! (هجوم مضاد)';
+      return { mitigated: 0, status: 'dodged' };
+    }
+    if (this.combat.blockLevel !== 'none' || this.virtualBlock) {
+      const reduced = Math.max(1, Math.round(rawAmount * 0.3));
+      this.playHud.health = Math.max(0, this.playHud.health - reduced);
+      this.combat.counterWindowTimer = 0.92;
+      this.counterWindowTimer = 0.92;
+      this.playHud.activeAction = this.combat.blockLevel === 'low' ? 'صد منخفض!' : 'صد عالٍ!';
+      this.syncCombatHud();
+      this.emitState();
+      return { mitigated: reduced, status: 'blocked' };
+    }
+    this.playHud.health = Math.max(0, this.playHud.health - rawAmount);
+    if (this.playHud.health <= 0) {
+      this.triggerDeathPreview();
+    } else {
+      this.triggerHitReaction();
+    }
+    return { mitigated: rawAmount, status: 'hit' };
+  }
+
+  /**
+   * Serializable event sync hooks (ready for WebSocket/WebRTC multiplayer without streaming per-frame animations).
+   */
+  public getCombatSyncState(): {
+    state: string;
+    chainId: string;
+    comboStep: number;
+    weaponId: WeaponId;
+    pos: [number, number, number];
+    yaw: number;
+    latestEvent: CombatSyncEvent | null;
+  } {
+    return {
+      state: this.combat.state,
+      chainId: this.combat.currentChainId,
+      comboStep: this.combat.comboStep,
+      weaponId: this.weaponId,
+      pos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
+      yaw: this.playerYaw,
+      latestEvent: this.combat.getLatestSyncEvent(),
+    };
+  }
+
+  public applyRemoteCombatEvent(event: CombatSyncEvent): void {
+    if (event.type === 'dodge') {
+      this.triggerDodge();
+      return;
+    }
+    if (event.type === 'block') {
+      this.setVirtualBlock(true);
+      return;
+    }
+    if (event.moveId && COMBAT_MOVES[event.moveId]) {
+      this.executeCombatMove(COMBAT_MOVES[event.moveId], event.dir);
+    }
+  }
+
   public setVirtualBlock(active: boolean): void {
     if (this.isDeadState || this.virtualCrawl) return;
     this.virtualBlock = active;
     this.playHud.isBlocking = active;
+    this.combat.setBlock(active, this.virtualCrouch);
     if (active) {
-      this.counterWindowTimer = 1.25;
+      this.counterWindowTimer = 0.92;
+      this.combat.counterWindowTimer = 0.92;
       this.playHud.counterReady = true;
-      this.playHud.stateName = 'block';
-      this.playHud.activeAction = 'صد ودفاع';
-      this.playClipById('center_block', 0.1, false, 1.0);
+      this.playHud.stateName = this.virtualCrouch ? 'low_block' : 'block';
+      this.playHud.activeAction = this.virtualCrouch ? 'صد منخفض ودفاع' : 'صد عالٍ ودفاع';
+      this.playClipById(this.virtualCrouch ? 'crouch_idle' : 'center_block', 0.1, false, 1.0);
     }
+    this.syncCombatHud();
     this.emitState();
   }
 
@@ -1918,16 +2147,49 @@ export class ShooterSceneManager {
   }
 
   public triggerDodge(): void {
-    if (this.isDeadState || this.actionLockTimer > 0.15 || this.virtualCrawl) return;
-    this.actionLockTimer = 0.55;
+    if (this.isDeadState || this.combat.state === 'dodge' || this.virtualCrawl) return;
+    const dir = this.getCurrentStickDirection();
+    this.combat.beginDodge(dir);
+    this.counterWindowTimer = 0.92;
+    this.actionLockTimer = 0.44;
     this.playHud.stateName = 'dodge';
-    this.playHud.activeAction = 'تفادي';
+    this.playHud.activeAction =
+      dir === 'left'
+        ? 'تفادي يسار'
+        : dir === 'right'
+          ? 'تفادي يمين'
+          : dir === 'back'
+            ? 'انسحاب سريع'
+            : this.virtualCrouch
+              ? 'تفادي منخفض'
+              : 'مراوغة دوّارة';
     this.audio.playJump();
-    // Apply lateral evasion burst
+
+    // Directional evasion burst relative to camera orbit
+    _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)).normalize();
     _right.set(Math.cos(this.camOrbitYaw), 0, -Math.sin(this.camOrbitYaw)).normalize();
-    this.playerVel.x = _right.x * 8.5;
-    this.playerVel.z = _right.z * 8.5;
-    this.playClipById('dodging', 0.08, true, 1.4);
+    let dx = _right.x;
+    let dz = _right.z;
+    if (dir === 'left') {
+      dx = -_right.x;
+      dz = -_right.z;
+    } else if (dir === 'back') {
+      dx = -_forward.x;
+      dz = -_forward.z;
+    } else if (dir === 'forward') {
+      dx = _forward.x;
+      dz = _forward.z;
+    }
+    this.playerVel.x = dx * 9.0;
+    this.playerVel.z = dz * 9.0;
+
+    const dodgeClip = this.virtualCrouch
+      ? 'walk_crouch_right'
+      : dir === 'back'
+        ? 'change_dir'
+        : 'dodging';
+    this.playClipById(dodgeClip, 0.08, true, 1.5);
+    this.syncCombatHud();
     this.emitState();
   }
 
@@ -1941,13 +2203,16 @@ export class ShooterSceneManager {
     duration: number,
     range: number,
     timeScale = 1.15,
+    arcDot = -0.15,
+    knockback = 2.8,
+    staggerSec = 0.34,
   ): void {
     this.audio.playMelee();
     this.camShake = Math.max(this.camShake, 0.12 + damage * 0.002);
     this.playHud.activeAction = labelAr;
     this.playHud.stateName = stateName;
-    this.actionLockTimer = Math.max(0.28, duration / timeScale * 0.72);
-    this.meleeCooldown = Math.max(0.22, duration / timeScale * 0.45);
+    this.actionLockTimer = Math.max(0.28, (duration / timeScale) * 0.72);
+    this.meleeCooldown = Math.max(0.18, (duration / timeScale) * 0.36);
     this.comboWindowTimer = 1.35;
 
     if (this.charWrapper) {
@@ -1965,17 +2230,21 @@ export class ShooterSceneManager {
       this.playSlotAction('melee', 0.08, true);
     }
 
-    // Active hitbox window synced to clip normalized time with duplicate-hit prevention
+    // Active hitbox window synced to clip normalized time with arc-dot + single-hit dedup
     this.activeStrike = {
       id: `${clipId}_${Date.now()}`,
       damage,
       hitStart,
       hitEnd,
       range,
+      arcDot,
+      knockback,
+      staggerSec,
       hitIds: new Set<number>(),
       duration: duration / timeScale,
       elapsed: 0,
     };
+    this.syncCombatHud();
     this.emitState();
   }
 
@@ -2146,10 +2415,13 @@ export class ShooterSceneManager {
 
   public respawnWarrior(): void {
     this.isDeadState = false;
+    this.combat.reset();
+    this.powerChargeHeld = false;
     this.playHud.health = this.playHud.maxHealth;
     this.playHud.stateName = 'idle';
     this.playHud.activeAction = 'وقوف';
     this.actionLockTimer = 0;
+    this.syncCombatHud();
     if (this.activePreset === 'desert_warrior') {
       this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.15, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
     }
@@ -2326,9 +2598,25 @@ export class ShooterSceneManager {
     this.emitState();
   }
 
-  private damageTarget(target: TargetDrone, amount: number, hitPoint: THREE.Vector3): void {
+  private damageTarget(
+    target: TargetDrone,
+    amount: number,
+    hitPoint: THREE.Vector3,
+    knockback = 0,
+    staggerSec = 0,
+  ): void {
     target.health -= amount;
     target.hitFlash = 0.16;
+    if (knockback > 0) {
+      const dx = target.group.position.x - this.playerPos.x;
+      const dz = target.group.position.z - this.playerPos.z;
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      target.velX = (target.velX ?? 0) + (dx / len) * knockback * 1.4;
+      target.velZ = (target.velZ ?? 0) + (dz / len) * knockback * 1.4;
+    }
+    if (staggerSec > 0) {
+      target.staggerTimer = Math.max(target.staggerTimer ?? 0, staggerSec);
+    }
     this.playHud.hitFlash = true;
     window.setTimeout(() => {
       this.playHud.hitFlash = false;
@@ -2438,6 +2726,17 @@ export class ShooterSceneManager {
 
     if (this.sharpTurnCooldown > 0) this.sharpTurnCooldown -= dt;
 
+    // Unified combat controller update (ComboQueue flush, dodge i-frames, power charge & anti-spam cooldown)
+    const combatTick = this.combat.update(dt);
+    if (combatTick.readyQueuedDir !== null && !this.isDeadState && !this.virtualCrawl) {
+      const nextMove = this.combat.resolveNextAttack(
+        combatTick.readyQueuedDir,
+        combatTick.readyQueuedWeapon,
+        this.getNearestTargetDistance(),
+      );
+      this.executeCombatMove(nextMove, combatTick.readyQueuedDir);
+    }
+
     // Triple Kick automatic finisher queue!
     if (this.tripleKickQueue.length > 0) {
       this.tripleKickTimer -= dt;
@@ -2459,6 +2758,9 @@ export class ShooterSceneManager {
           nextKick.duration,
           nextKick.range,
           nextKick.timeScale,
+          -0.6,
+          4.8,
+          0.45,
         );
         if (this.tripleKickQueue.length === 0) {
           this.playHud.tripleKickActive = false;
@@ -2471,22 +2773,35 @@ export class ShooterSceneManager {
       this.triggerShoot();
     }
 
-    // Active hitbox swing window check with duplicate-hit prevention
+    // Active hitbox swing window check: range + arc-dot + single-hit dedup + knockback/stagger
     if (this.activeStrike) {
       this.activeStrike.elapsed += dt;
       const norm = this.activeStrike.elapsed / Math.max(0.01, this.activeStrike.duration);
       if (norm >= this.activeStrike.hitStart && norm <= this.activeStrike.hitEnd) {
+        const fx = Math.sin(this.playerYaw);
+        const fz = Math.cos(this.playerYaw);
         for (let i = 0; i < this.targets.length; i++) {
           const target = this.targets[i];
           if (!target.alive || this.activeStrike.hitIds.has(i)) continue;
-          const dist = target.group.position.distanceTo(this.playerPos);
+          const dx = target.group.position.x - this.playerPos.x;
+          const dz = target.group.position.z - this.playerPos.z;
+          const dist = Math.hypot(dx, dz);
           if (dist <= this.activeStrike.range) {
-            this.activeStrike.hitIds.add(i);
-            _vecB.copy(target.group.position);
-            _vecB.y += 1.4;
-            const droneHits = Math.max(1, Math.round(this.activeStrike.damage / 18));
-            this.playHud.lastDamageDealt = this.activeStrike.damage;
-            this.damageTarget(target, droneHits, _vecB);
+            const dot = dist > 0.05 ? (dx * fx + dz * fz) / dist : 1.0;
+            if (dot >= this.activeStrike.arcDot) {
+              this.activeStrike.hitIds.add(i);
+              _vecB.copy(target.group.position);
+              _vecB.y += 1.4;
+              const droneHits = Math.max(1, Math.round(this.activeStrike.damage / 18));
+              this.playHud.lastDamageDealt = this.activeStrike.damage;
+              this.damageTarget(
+                target,
+                droneHits,
+                _vecB,
+                this.activeStrike.knockback,
+                this.activeStrike.staggerSec,
+              );
+            }
           }
         }
       }
@@ -2494,6 +2809,7 @@ export class ShooterSceneManager {
         this.activeStrike = null;
       }
     }
+    this.syncCombatHud();
 
     // Camera-relative movement input (Keyboard + Virtual Analog Joystick)
     let inputForward = this.virtualMoveY;
@@ -2510,7 +2826,7 @@ export class ShooterSceneManager {
     _right.set(Math.cos(this.camOrbitYaw), 0, -Math.sin(this.camOrbitYaw)).normalize();
     _moveDir.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
 
-    const hasInput = !this.isDeadState && !this.virtualBlock && _moveDir.lengthSq() > 0.01;
+    const hasInput = !this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && _moveDir.lengthSq() > 0.01;
     if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
       _moveDir.normalize();
@@ -2621,7 +2937,7 @@ export class ShooterSceneManager {
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.playHud.speedRatio = THREE.MathUtils.clamp(horizSpeed / 8.2, 0, 1);
 
-    if (!this.isDeadState && !this.virtualBlock && this.actionLockTimer <= 0 && this.reloadTimer <= 0) {
+    if (!this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && this.actionLockTimer <= 0 && this.reloadTimer <= 0) {
       if (!this.playerGrounded) {
         if (this.activePreset === 'desert_warrior') this.playClipById('jump', 0.12, true, 1.0);
         else this.playSlotAction('jump', 0.12);
@@ -2709,10 +3025,32 @@ export class ShooterSceneManager {
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 9, dt);
     this.camera.lookAt(_camGoalTarget);
 
-    // Animate target drones
+    // Animate target drones (with real damped knockback & stagger feedback!)
     const tNow = performance.now() * 0.002;
     this.targets.forEach((t) => {
       if (!t.alive) return;
+      if (t.velX || t.velZ) {
+        t.group.position.x += (t.velX ?? 0) * dt;
+        t.group.position.z += (t.velZ ?? 0) * dt;
+        t.velX = THREE.MathUtils.damp(t.velX ?? 0, 0, 5.2, dt);
+        t.velZ = THREE.MathUtils.damp(t.velZ ?? 0, 0, 5.2, dt);
+        if (Math.abs(t.velX) < 0.02) t.velX = 0;
+        if (Math.abs(t.velZ) < 0.02) t.velZ = 0;
+        const dSq = t.group.position.x * t.group.position.x + t.group.position.z * t.group.position.z;
+        if (dSq > 18.6 * 18.6) {
+          const dLen = Math.sqrt(dSq);
+          t.group.position.x = (t.group.position.x / dLen) * 18.6;
+          t.group.position.z = (t.group.position.z / dLen) * 18.6;
+          t.velX = -(t.velX ?? 0) * 0.3;
+          t.velZ = -(t.velZ ?? 0) * 0.3;
+        }
+      }
+      if ((t.staggerTimer ?? 0) > 0) {
+        t.staggerTimer = Math.max(0, (t.staggerTimer ?? 0) - dt);
+        t.group.rotation.z = Math.sin(tNow * 24) * 0.16;
+      } else {
+        t.group.rotation.z = THREE.MathUtils.damp(t.group.rotation.z, 0, 8, dt);
+      }
       t.ring.rotation.y = tNow + t.phase;
       t.ring.rotation.x = Math.sin(tNow * 1.4 + t.phase) * 0.4;
       t.core.position.y = 1.48 + Math.sin(tNow * 2.1 + t.phase) * 0.09;
@@ -2912,6 +3250,10 @@ export class ShooterSceneManager {
         this.triggerShoot();
       } else if (e.code === 'KeyE') {
         this.triggerCombo();
+      } else if (e.code === 'KeyH') {
+        this.triggerContextualAttack();
+      } else if (e.code === 'KeyP' && !e.repeat) {
+        this.startPowerCharge();
       } else if (e.code === 'KeyJ') {
         this.triggerPunch();
       } else if (e.code === 'KeyL') {
@@ -2959,6 +3301,8 @@ export class ShooterSceneManager {
     this.keys.delete(e.code);
     if (e.code === 'KeyX') {
       this.setVirtualBlock(false);
+    } else if (e.code === 'KeyP') {
+      this.releasePowerCharge();
     }
   };
 

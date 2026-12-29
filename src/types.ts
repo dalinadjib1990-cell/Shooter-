@@ -352,6 +352,12 @@ export interface PlayHudState {
   stateName: string;
   tripleKickActive?: boolean;
   nearObstacle?: boolean;
+  combatState?: string;
+  comboChainName?: string;
+  powerCharge?: number;
+  powerCooldown?: number;
+  dodgeIFrame?: boolean;
+  blockLevel?: 'high' | 'low' | 'none';
 }
 
 export interface PoseReport {

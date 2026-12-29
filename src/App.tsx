@@ -313,6 +313,22 @@ export default function App() {
                 <span className="text-xs font-bold text-amber-300">-{snapshot.playHud.lastDamageDealt}</span>
               </div>
             )}
+            {snapshot.playHud.comboChainName && snapshot.playHud.comboStep > 0 && (
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-[11px] text-slate-400">الكومبو</span>
+                <span className="text-[11px] font-bold text-amber-300">
+                  {snapshot.playHud.comboChainName} ×{snapshot.playHud.comboStep}
+                </span>
+              </div>
+            )}
+            {(snapshot.playHud.powerCharge ?? 0) > 0 && (
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-rose-500"
+                  style={{ width: `${Math.round((snapshot.playHud.powerCharge ?? 0) * 100)}%` }}
+                />
+              </div>
+            )}
           </div>
 
           {snapshot.touchControlsEnabled && (
@@ -328,13 +344,11 @@ export default function App() {
               onJump={() => managerRef.current?.triggerJump()}
               onDodge={() => managerRef.current?.triggerDodge()}
               onBlock={(a) => managerRef.current?.setVirtualBlock(a)}
-              onPunch={() => managerRef.current?.triggerPunch()}
-              onElbow={() => managerRef.current?.triggerElbow()}
-              onKick={() => managerRef.current?.triggerKick()}
-              onTripleKick={() => managerRef.current?.triggerTripleKick()}
-              onBreakdance={() => managerRef.current?.triggerBreakdance()}
+              onAttack={() => managerRef.current?.triggerContextualAttack()}
+              onPowerChargeStart={() => managerRef.current?.startPowerCharge()}
+              onPowerChargeRelease={() => managerRef.current?.releasePowerCharge()}
+              onPowerChargeCancel={() => managerRef.current?.cancelPowerCharge()}
               onGunplay={() => managerRef.current?.triggerGunplay()}
-              onCombo={() => managerRef.current?.triggerCombo()}
               onAim={(a) => managerRef.current?.setVirtualAim(a)}
               onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
               onReload={() => managerRef.current?.triggerReload()}
