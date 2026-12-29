@@ -935,6 +935,7 @@ export class ShooterSceneManager {
         });
       }
 
+      this.isPlaying = true;
       this.syncAllRealClipDurationsToCombat();
       this.rebuildSkeletonHelper();
       this.applyWireframe(this.showWireframe);
@@ -943,9 +944,9 @@ export class ShooterSceneManager {
       if (this.mode === 'play' && this.charWrapper) {
         this.charWrapper.position.copy(this.playerPos);
         this.charWrapper.rotation.y = this.playerYaw;
-        this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.08, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
+        this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08, false, 1.0);
       } else {
-        this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.08, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
+        this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.08, false, 1.0);
         this.setCameraPreset('iso');
       }
 
@@ -1495,8 +1496,8 @@ export class ShooterSceneManager {
       this.activeClipId = clipId;
       return true;
     }
-    if (this.activeClipId === clipId && !loopOnce) {
-      if (this.currentAction && Math.abs(this.currentAction.getEffectiveTimeScale() - timeScale) > 0.01) {
+    if (this.activeClipId === clipId && !loopOnce && this.currentAction && this.currentAction.enabled && !this.currentAction.paused) {
+      if (Math.abs(this.currentAction.getEffectiveTimeScale() - timeScale) > 0.01) {
         this.currentAction.setEffectiveTimeScale(timeScale);
       }
       return true;
@@ -1716,6 +1717,14 @@ export class ShooterSceneManager {
       this.playerVel.set(0, 0, 0);
       this.playerYaw = wSpec.playerSpawn.yaw;
       this.playerGrounded = true;
+      this.isPlaying = true;
+      this.isDeadState = false;
+      this.virtualBlock = false;
+      this.virtualCrawl = false;
+      this.virtualCrouch = false;
+      this.actionLockTimer = 0;
+      this.activeStrike = null;
+      this.combat.reset();
       this.camOrbitYaw = Math.PI;
       this.camOrbitPitch = 0.24;
       this.resetTargets();
@@ -3151,7 +3160,7 @@ export class ShooterSceneManager {
           // Immediately transition into real Mixamo rifle hold (or lowered closed-hand unarmed idle)
           if (this.activePreset === 'desert_warrior') {
             if (WEAPON_SPECS[nextId].weaponClass === 'firearm') {
-              this.playClipById('walk_rifle', 0.12, false, 0.05);
+              this.playClipById('proc_armed_idle', 0.12, false, 1.0);
             } else if (nextId === 'unarmed') {
               this.playClipById('proc_idle', 0.14, false, 1.0);
             }
@@ -3671,8 +3680,8 @@ export class ShooterSceneManager {
     if (this.shootCooldown > 0) this.shootCooldown = Math.max(0, this.shootCooldown - dt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
 
-    // Animation Mixer update
-    if (this.mixer && this.isPlaying) {
+    // Animation Mixer update — ALWAYS tick in Play Mode so character never freezes if Studio started paused!
+    if (this.mixer && (this.isPlaying || this.mode === 'play')) {
       this.mixer.update(dt);
     }
 
