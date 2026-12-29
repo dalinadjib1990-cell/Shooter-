@@ -1,13 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Code2, Crosshair, Gamepad2, Globe2, Upload, X, AlertTriangle, CheckCircle2, Layers } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Code2,
+  Crosshair,
+  Gamepad2,
+  Globe2,
+  Heart,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Target,
+  Trophy,
+  Upload,
+  X,
+} from 'lucide-react';
 import { AssetAuditModal } from './components/AssetAuditModal';
 import { BottomDock } from './components/BottomDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { UnityExportModal } from './components/UnityExportModal';
 import { WorldSelectorModal } from './components/WorldSelectorModal';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
-import { WORLD_CATALOG, type WorldId } from './three/worldManager';
-import { WEAPON_SPECS, type AnimationSlot, type AudioSlot, type SceneSnapshot } from './types';
+import { type WorldId } from './three/worldManager';
+import { type AnimationSlot, type AudioSlot, type SceneSnapshot } from './types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -28,6 +44,46 @@ export default function App() {
   const [isDragging, setIsDragging] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.16);
   const [touchSensitivity, setTouchSensitivity] = useState(1.0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs as EventListener);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs as EventListener);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (document.fullscreenElement || (doc as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else {
+        if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+        try {
+          const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+          if (orient && typeof orient.lock === 'function') {
+            await orient.lock('landscape');
+          }
+        } catch {
+          // Orientation lock unsupported in some browsers
+        }
+      }
+    } catch {
+      // Fullscreen rejected by browser policy
+    }
+  }, []);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -192,184 +248,190 @@ export default function App() {
       {/* Dedicated Isolated WebGL Canvas Mount */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* Minimal Top Bar (no backdrop-blur over WebGL, zero clipping on mobile!) */}
-      <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 sm:px-5 py-2.5 sm:py-3 pointer-events-none">
-        {/* Zone 1: Single-line Brand Wordmark */}
-        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-          <span className="font-display text-sm sm:text-xl font-bold tracking-wide sm:tracking-wider text-white whitespace-nowrap shrink-0">
-            SHOOTER <span className="text-amber-500">3D</span>
-          </span>
-          {snapshot && (
-            <span className="hidden md:inline text-xs text-slate-400 whitespace-nowrap truncate max-w-[200px]">
-              {snapshot.character.name}
+      {/* Studio Top Bar (ONLY in Studio mode — Play Mode gets its own ultra-clean minimal HUD strip!) */}
+      {snapshot?.mode !== 'play' && (
+        <header className="fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-1.5 sm:gap-4 px-2.5 sm:px-5 py-2.5 sm:py-3 pointer-events-none">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            <span className="font-display text-sm sm:text-xl font-bold tracking-wide sm:tracking-wider text-white whitespace-nowrap shrink-0">
+              SHOOTER <span className="text-amber-500">3D</span>
             </span>
-          )}
-        </div>
+            {snapshot && (
+              <span className="hidden md:inline text-xs text-slate-400 whitespace-nowrap truncate max-w-[200px]">
+                {snapshot.character.name}
+              </span>
+            )}
+          </div>
 
-        {/* Zone 2: Clean Mode Switcher */}
-        {snapshot && (
-          <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 bg-[rgba(14,18,26,0.92)] border border-white/10 rounded-xl shrink-0">
+          {/* Zone 2: Clean Mode Switcher */}
+          {snapshot && (
+            <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 bg-[rgba(14,18,26,0.92)] border border-white/10 rounded-xl shrink-0">
+              <button
+                type="button"
+                onClick={() => managerRef.current?.setMode('studio')}
+                className="px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-amber-500 text-[#0c0f14]"
+              >
+                الاستوديو
+              </button>
+              <button
+                type="button"
+                onClick={() => managerRef.current?.setMode('play')}
+                className="flex items-center gap-1 px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-300 hover:text-white"
+              >
+                <Gamepad2 className="w-3.5 h-3.5" />
+                <span>اللعب</span>
+              </button>
+            </div>
+          )}
+
+          {/* Zone 3: Worlds + Audit Report + Unity Export + Fullscreen */}
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => managerRef.current?.setMode('studio')}
-              className={`px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                snapshot.mode === 'studio'
-                  ? 'bg-amber-500 text-[#0c0f14]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              onClick={() => void toggleFullscreen()}
+              aria-label="ملء الشاشة"
+              title="ملء الشاشة"
+              className="flex items-center justify-center p-1.5 sm:p-2 rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors cursor-pointer"
             >
-              الاستوديو
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5 text-amber-400" /> : <Maximize2 className="w-3.5 h-3.5 text-amber-400" />}
             </button>
+            {snapshot && (
+              <button
+                type="button"
+                onClick={() => setWorldsOpen(true)}
+                aria-label="اختيار العالم"
+                title="اختيار العالم"
+                className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-amber-400/35 text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Globe2 className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">العوالم</span>
+              </button>
+            )}
+            {snapshot && snapshot.animManifest.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAuditOpen(true)}
+                aria-label="فحص الأصول"
+                title="فحص الأصول"
+                className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-sky-400" />
+                <span className="hidden sm:inline">فحص الأصول</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => managerRef.current?.setMode('play')}
-              className={`flex items-center gap-1 px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                snapshot.mode === 'play'
-                  ? 'bg-amber-500 text-[#0c0f14]'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              onClick={() => setExportOpen(true)}
+              aria-label="تصدير Unity"
+              title="تصدير Unity"
+              className="flex items-center gap-1.5 px-2 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Gamepad2 className="w-3.5 h-3.5" />
-              <span>اللعب</span>
+              <Code2 className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">تصدير Unity</span>
             </button>
           </div>
-        )}
+        </header>
+      )}
 
-        {/* Zone 3: Worlds + Audit Report + Unity Export (compact icons on narrow phones so nothing clips!) */}
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {snapshot && (
-            <button
-              type="button"
-              onClick={() => setWorldsOpen(true)}
-              aria-label="اختيار العالم"
-              title="اختيار العالم"
-              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-amber-400/35 text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Globe2 className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">العوالم</span>
-            </button>
-          )}
-          {snapshot && snapshot.animManifest.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setAuditOpen(true)}
-              aria-label="فحص الأصول"
-              title="فحص الأصول"
-              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Layers className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">فحص الأصول</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setExportOpen(true)}
-            aria-label="تصدير Unity"
-            title="تصدير Unity"
-            className="flex items-center gap-1.5 px-2 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-white/14 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Code2 className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">تصدير Unity</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Play Mode Center Reticle & Compact Score/Ammo Readout */}
+      {/* Play Mode: Ultra-Clean Fullscreen Game HUD (ZERO clutter, ZERO overlap with joystick!) */}
       {snapshot?.mode === 'play' && (
         <>
+          {/* Center Reticle */}
           <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-10">
             <Crosshair
               className={`w-7 h-7 transition-transform duration-75 ${
-                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/75 scale-100'
+                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/70 scale-100'
               }`}
             />
           </div>
-          <div className="fixed top-16 left-5 z-20 pointer-events-none flex flex-col gap-1 text-right bg-[rgba(14,18,26,0.9)] border border-white/10 rounded-xl px-4 py-2.5 tabular-nums min-w-[155px]">
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-[11px] text-slate-400">السلاح</span>
-              <span className="text-xs font-bold text-amber-300">
-                {WEAPON_SPECS[snapshot.weaponId].shortAr}
-              </span>
-            </div>
-            {snapshot.playHud.backWeaponId && snapshot.playHud.backWeaponId !== snapshot.weaponId && (
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-[10px] text-slate-400">على الظهر</span>
-                <span className="text-[11px] font-semibold text-sky-300">
-                  {WEAPON_SPECS[snapshot.playHud.backWeaponId].shortAr}
-                </span>
-              </div>
-            )}
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-[11px] text-slate-400">النقاط</span>
-              <span className="font-display text-lg font-bold text-amber-400">{snapshot.playHud.score}</span>
-            </div>
-            {snapshot.weaponClass === 'firearm' && (
-              <div className="flex flex-col gap-1">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="text-[11px] text-slate-400">الذخيرة</span>
-                  <span className="font-display text-sm font-bold text-white">
-                    {snapshot.playHud.reloading
-                      ? `تلقيم ${Math.round(snapshot.playHud.reloadProgress * 100)}%`
-                      : `${snapshot.playHud.ammo}/${snapshot.playHud.maxAmmo} · ${snapshot.playHud.reserveAmmo}`}
-                  </span>
-                </div>
-                {snapshot.playHud.reloading && (
-                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-amber-400"
-                      style={{ width: `${Math.round(snapshot.playHud.reloadProgress * 100)}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-[11px] text-slate-400">الأهداف</span>
-              <span className="text-xs font-semibold text-slate-200">
-                {snapshot.playHud.targetsAlive} / {snapshot.playHud.targetsTotal}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-4 pt-1 border-t border-white/10">
-              <span className="text-[11px] text-slate-400">الحالة</span>
-              <span className="text-[11px] font-semibold text-sky-300">{snapshot.playHud.activeAction}</span>
-            </div>
-            {snapshot.playHud.lastDamageDealt > 0 && (
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-[11px] text-slate-400">
-                  {snapshot.playHud.lastHitHeadshot ? 'إصابة رأس!' : 'آخر ضرر'}
-                </span>
-                <span
-                  className={`text-xs font-bold ${
-                    snapshot.playHud.lastHitHeadshot ? 'text-yellow-300' : 'text-amber-300'
-                  }`}
-                >
-                  -{snapshot.playHud.lastDamageDealt}
-                </span>
-              </div>
-            )}
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-[10px] text-slate-400">العالم</span>
-              <span className="text-[10px] font-semibold text-emerald-300 truncate max-w-[96px]">
-                {WORLD_CATALOG[(snapshot.playHud.activeWorldId as WorldId) || 'training_arena']?.nameAr ?? 'ساحة التدريب'}
-              </span>
-            </div>
-            {snapshot.playHud.comboChainName && snapshot.playHud.comboStep > 0 && (
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="text-[11px] text-slate-400">الكومبو</span>
-                <span className="text-[11px] font-bold text-amber-300">
-                  {snapshot.playHud.comboChainName} ×{snapshot.playHud.comboStep}
-                </span>
-              </div>
-            )}
-            {(snapshot.playHud.powerCharge ?? 0) > 0 && (
-              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+
+          {/* Slim Right-Top Play Exit + Fullscreen Controls */}
+          <div
+            dir="rtl"
+            className="fixed top-2 right-2.5 sm:top-3 sm:right-4 z-30 flex items-center gap-1.5 pointer-events-auto"
+          >
+            <button
+              type="button"
+              onClick={() => managerRef.current?.setMode('studio')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[rgba(12,16,24,0.72)] hover:bg-[rgba(20,26,38,0.9)] border border-white/15 text-[11px] font-bold text-slate-100 cursor-pointer"
+              aria-label="العودة للاستوديو"
+            >
+              <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">الاستوديو</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[rgba(12,16,24,0.72)] hover:bg-[rgba(20,26,38,0.9)] border border-amber-400/40 text-[11px] font-bold text-amber-200 cursor-pointer"
+              aria-label={isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
+              title={isFullscreen ? 'إنهاء ملء الشاشة' : 'ملء الشاشة'}
+            >
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {/* Minimal Top-Center Single-Line HUD Strip (HP + Score + Enemies + Ammo) */}
+          <div
+            dir="ltr"
+            className="fixed top-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1 rounded-full bg-[rgba(10,14,22,0.68)] border border-white/12 tabular-nums"
+          >
+            {/* HP Bar */}
+            <div className="flex items-center gap-1.5">
+              <Heart className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <div className="w-16 sm:w-22 h-2 rounded-full bg-white/15 overflow-hidden">
                 <div
-                  className="h-full bg-rose-500"
-                  style={{ width: `${Math.round((snapshot.playHud.powerCharge ?? 0) * 100)}%` }}
+                  className={`h-full transition-all duration-150 ${
+                    snapshot.playHud.health > 40 ? 'bg-emerald-400' : 'bg-rose-500'
+                  }`}
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (snapshot.playHud.health / Math.max(1, snapshot.playHud.maxHealth)) * 100),
+                    )}%`,
+                  }}
                 />
+              </div>
+            </div>
+
+            {/* Score */}
+            <div className="flex items-center gap-1 text-amber-300 font-display text-xs sm:text-sm font-bold">
+              <Trophy className="w-3 h-3 text-amber-400" />
+              <span>{snapshot.playHud.score}</span>
+            </div>
+
+            {/* Enemies Alive */}
+            <div className="flex items-center gap-1 text-slate-100 text-[11px] sm:text-xs font-bold">
+              <Target className="w-3 h-3 text-rose-400" />
+              <span>
+                {snapshot.playHud.enemiesTotal
+                  ? `${snapshot.playHud.enemiesAlive}/${snapshot.playHud.enemiesTotal}`
+                  : `${snapshot.playHud.targetsAlive}/${snapshot.playHud.targetsTotal}`}
+              </span>
+            </div>
+
+            {/* Ammo when armed */}
+            {snapshot.weaponClass === 'firearm' && (
+              <div className="flex items-center gap-1 text-sky-200 font-display text-[11px] sm:text-xs font-bold border-l border-white/15 pl-2">
+                <span>
+                  {snapshot.playHud.reloading
+                    ? `${Math.round(snapshot.playHud.reloadProgress * 100)}%`
+                    : `${snapshot.playHud.ammo}/${snapshot.playHud.reserveAmmo}`}
+                </span>
               </div>
             )}
           </div>
+
+          {/* Ephemeral Floating Combo / Headshot Callout (appears only during active hits!) */}
+          {snapshot.playHud.comboStep > 1 && snapshot.playHud.comboChainName && (
+            <div className="fixed top-11 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-amber-500/90 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
+              {snapshot.playHud.comboChainName} ×{snapshot.playHud.comboStep}
+            </div>
+          )}
+          {snapshot.playHud.lastHitHeadshot && snapshot.playHud.hitFlash && (
+            <div className="fixed top-18 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded-full bg-yellow-300 text-[#0c0f14] text-[11px] font-extrabold shadow-lg">
+              إصابة رأس! -{snapshot.playHud.lastDamageDealt}
+            </div>
+          )}
 
           {snapshot.touchControlsEnabled && (
             <MobileTouchControls
@@ -433,11 +495,11 @@ export default function App() {
         </>
       )}
 
-      {/* Subtle Toast Notice / Error (never overlaps Play toolbar on mobile or loading banner!) */}
-      {snapshot && !snapshot.loadingLabel && (snapshot.lastError || snapshot.lastNotice) && (
+      {/* Subtle Toast Notice / Error (Errors always shown; brief notices tucked cleanly below top bar) */}
+      {snapshot && !snapshot.loadingLabel && (snapshot.lastError || (snapshot.mode !== 'play' && snapshot.lastNotice)) && (
         <div
           className={`fixed inset-x-3 sm:inset-x-auto sm:right-5 z-30 sm:max-w-sm ${
-            snapshot.mode === 'play' ? 'top-26 sm:top-16' : 'top-16'
+            snapshot.mode === 'play' ? 'top-12' : 'top-16'
           }`}
         >
           <div

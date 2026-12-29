@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Crosshair,
   FlaskConical,
   Gamepad2,
   Globe2,
+  Shield,
   SlidersHorizontal,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import { WEAPON_SPECS, type PlayHudState, type WeaponClass, type WeaponId } from '../types';
 import {
@@ -99,22 +102,23 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onResetGamepadBindings,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
+  const knobRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const attackHoldTimerRef = useRef<number | null>(null);
   const attackChargingRef = useRef(false);
 
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [stickActive, setStickActive] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
   const [btnScale, setBtnScale] = useState(1.0);
-  const [opacity, setOpacity] = useState(0.88);
-  const [bottomOffset, setBottomOffset] = useState(14);
+  const [opacity, setOpacity] = useState(0.92);
+  const [bottomOffset, setBottomOffset] = useState(10);
   const [selectedEnemyType, setSelectedEnemyType] = useState<EnemyArchetypeId>('swat');
   const [selectedEnemyRole, setSelectedEnemyRole] = useState<EnemyCombatRole>('armed');
   const [listeningAction, setListeningAction] = useState<GamepadAction | null>(null);
 
   const isArmed = (hud.combatMode ?? 'unarmed') === 'armed';
-  const maxRadius = 40;
+  const maxRadius = 46;
 
   // Interactive OTG Gamepad button remapping listener
   useEffect(() => {
@@ -150,7 +154,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       dx = (dx / dist) * maxRadius;
       dy = (dy / dist) * maxRadius;
     }
-    setKnob({ x: dx, y: dy });
+    // Zero-rerender direct GPU transform for buttery-smooth Android touch steering!
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    }
     onMove(dx / maxRadius, -dy / maxRadius);
   };
 
@@ -158,6 +165,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     e.stopPropagation();
     e.preventDefault();
     pointerIdRef.current = e.pointerId;
+    setStickActive(true);
     e.currentTarget.setPointerCapture(e.pointerId);
     updateStick(e.clientX, e.clientY);
   };
@@ -173,7 +181,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     if (pointerIdRef.current !== e.pointerId) return;
     e.stopPropagation();
     pointerIdRef.current = null;
-    setKnob({ x: 0, y: 0 });
+    setStickActive(false);
+    if (knobRef.current) {
+      knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
     onMove(0, 0);
   };
 
@@ -248,23 +259,24 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
 
   return (
     <>
-      {/* TOP-RIGHT COMPACT TOOLBAR: Combat Mode Toggle + Test Mode + Settings + OTG Status */}
+      {/* COMPACT TOP-LEFT TOOLBAR: Single row aligned with minimal Play top bar (zero overlap with joystick!) */}
       <div
         dir="rtl"
-        className="fixed top-14 left-2.5 sm:left-4 z-30 flex items-center gap-1.5 pointer-events-auto"
+        className="fixed top-2 left-2.5 sm:top-3 sm:left-4 z-30 flex items-center gap-1 pointer-events-auto"
       >
         {/* Single Mode Toggle Button: UNARMED ↔ ARMED */}
         <button
           type="button"
           onClick={onToggleCombatMode}
-          className={`px-2.5 py-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold cursor-pointer shadow-md transition-colors ${
+          className={`px-2 sm:px-2.5 py-1.5 rounded-lg border text-[10px] sm:text-[11px] font-bold cursor-pointer shadow-md transition-colors whitespace-nowrap shrink-0 ${
             isArmed
               ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
               : 'bg-cyan-500 border-cyan-200 text-[#0c0f14]'
           }`}
           aria-label="تبديل وضع القتال"
         >
-          {isArmed ? `سلاح: ${WEAPON_SPECS[weaponId].shortAr}` : 'قتال يدوي'}
+          <span className="sm:hidden">{isArmed ? 'سلاح' : 'يدوي'}</span>
+          <span className="hidden sm:inline">{isArmed ? `سلاح: ${WEAPON_SPECS[weaponId].shortAr}` : 'قتال يدوي'}</span>
           <span className="opacity-75 mr-1">⇄</span>
         </button>
 
@@ -276,11 +288,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             setSettingsOpen(false);
             onOpenWorlds();
           }}
-          className="px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 bg-[rgba(14,18,26,0.9)] border-amber-400/45 text-amber-200 hover:bg-amber-500/20"
+          className="px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 bg-[rgba(10,14,22,0.72)] border-amber-400/45 text-amber-200 hover:bg-amber-500/20 whitespace-nowrap shrink-0"
           aria-label="اختيار العالم"
+          title="اختيار العالم"
         >
           <Globe2 className="w-3.5 h-3.5" />
-          <span>عوالم</span>
+          <span className="hidden md:inline">عوالم</span>
         </button>
 
         {/* Enemy Test Mode Toggle */}
@@ -290,16 +303,18 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             setTestOpen((v) => !v);
             setSettingsOpen(false);
           }}
-          className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 ${
+          className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
             testOpen
               ? 'bg-rose-500 border-rose-200 text-white'
-              : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+              : 'bg-[rgba(10,14,22,0.72)] border-white/15 text-slate-200'
           }`}
           aria-label="وضع اختبار الأعداء"
+          title="وضع اختبار الأعداء"
         >
           <FlaskConical className="w-3.5 h-3.5" />
           <span className="tabular-nums">
-            اختبار {hud.enemiesAlive ?? 0}/{hud.enemiesTotal ?? 0}
+            <span className="hidden md:inline">اختبار </span>
+            {hud.enemiesAlive ?? 0}/{hud.enemiesTotal ?? 0}
           </span>
         </button>
 
@@ -310,20 +325,21 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             setSettingsOpen((v) => !v);
             setTestOpen(false);
           }}
-          className={`p-1.5 rounded-lg border cursor-pointer ${
+          className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
             settingsOpen
               ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
-              : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+              : 'bg-[rgba(10,14,22,0.72)] border-white/15 text-slate-200'
           }`}
           aria-label="إعدادات التحكم و OTG"
+          title="إعدادات التحكم و OTG"
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
         </button>
 
         {hud.gamepadConnected && (
-          <div className="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold flex items-center gap-1">
+          <div className="px-1.5 sm:px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0">
             <Gamepad2 className="w-3.5 h-3.5" />
-            <span>OTG متصل</span>
+            <span className="hidden sm:inline">OTG</span>
           </div>
         )}
       </div>
@@ -332,7 +348,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       {testOpen && (
         <div
           dir="rtl"
-          className="fixed top-25 left-2.5 sm:left-4 z-30 w-68 rounded-xl bg-[#0e121a] border border-white/15 p-3 shadow-2xl flex flex-col gap-2 text-[11px] text-slate-200"
+          className="fixed top-12 left-2.5 sm:left-4 z-30 w-68 rounded-xl bg-[#0e121a] border border-white/15 p-3 shadow-2xl flex flex-col gap-2 text-[11px] text-slate-200"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <span className="font-bold text-rose-300">وضع اختبار الجنود والروبوتات</span>
@@ -448,7 +464,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
       {settingsOpen && (
         <div
           dir="rtl"
-          className="fixed top-25 left-2.5 sm:left-4 z-30 w-72 max-h-[65vh] overflow-y-auto studio-scroll rounded-xl bg-[#0e121a] border border-white/15 p-3 shadow-2xl flex flex-col gap-2.5 text-[11px] text-slate-200"
+          className="fixed top-12 left-2.5 sm:left-4 z-30 w-72 max-h-[72vh] overflow-y-auto studio-scroll rounded-xl bg-[#0e121a] border border-white/15 p-3 shadow-2xl flex flex-col gap-2.5 text-[11px] text-slate-200"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <span className="font-bold text-amber-300">إعدادات التحكم و OTG</span>
@@ -566,15 +582,15 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
         </div>
       )}
 
-      {/* MAIN LANDSCAPE GAMEPAD HUD (Left Joystick + L3 | Right Shoulder LB/RB + TIR/VISER + ABXY) */}
+      {/* MAIN LANDSCAPE GAMEPAD HUD — Modern, Larger, Tactile Shooter Controls */}
       <div
         dir="ltr"
         style={{ bottom: `${bottomOffset}px`, opacity }}
-        className="fixed inset-x-0 z-20 pointer-events-none flex items-end justify-between px-2.5 sm:px-5 pb-1"
+        className="fixed inset-x-0 z-20 pointer-events-none flex items-end justify-between px-3 sm:px-6 pb-1"
       >
-        {/* LEFT SIDE: L3 Sprint + Isolated Analog Joystick */}
+        {/* LEFT SIDE: L3 Sprint Pill + Large Zero-Lag Analog Joystick */}
         <div
-          className="pointer-events-auto flex flex-col items-start gap-2 origin-bottom-left"
+          className="pointer-events-auto flex flex-col items-start gap-2.5 origin-bottom-left"
           style={{ transform: `scale(${btnScale})` }}
         >
           <button
@@ -583,14 +599,14 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
               e.stopPropagation();
               onSprint(!hud.isSprinting);
             }}
-            className={`${padBtn} px-3 h-7 text-[10px] ${
+            className={`${padBtn} px-4 h-8.5 rounded-full text-[11px] tracking-wide border-2 ${
               hud.isSprinting
-                ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
-                : 'bg-[rgba(14,18,26,0.88)] border-white/25 text-slate-100'
+                ? 'bg-amber-500 border-amber-200 text-[#0c0f14] shadow-[0_0_16px_rgba(245,158,11,0.45)]'
+                : 'bg-[rgba(10,14,22,0.68)] border-white/25 text-slate-100'
             }`}
             aria-label="L3 الجري"
           >
-            L3 {hud.isSprinting ? 'جري ON' : 'جري'}
+            {hud.isSprinting ? 'L3 جري نشط' : 'L3 جري'}
           </button>
 
           <div
@@ -599,38 +615,48 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             onPointerMove={handleStickMove}
             onPointerUp={handleStickUp}
             onPointerCancel={handleStickUp}
-            className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[rgba(14,18,26,0.75)] border-2 border-white/25 touch-none select-none flex items-center justify-center shadow-2xl"
+            className={`relative w-30 h-30 sm:w-34 sm:h-34 rounded-full bg-[rgba(10,14,22,0.56)] border-2 touch-none select-none flex items-center justify-center shadow-2xl transition-colors ${
+              stickActive ? 'border-amber-400/80' : 'border-white/22'
+            }`}
             aria-label="عصا التحكم بالحركة"
           >
-            <div className="w-8 h-8 rounded-full border border-white/15" />
+            {/* Subtle directional ticks for crisp thumb orientation */}
+            <span className="absolute top-2 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-white/35" />
+            <span className="absolute bottom-2 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-white/35" />
+            <span className="absolute left-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-white/35" />
+            <span className="absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-white/35" />
+            <div className="w-16 h-16 rounded-full border border-white/12 pointer-events-none" />
             <div
-              style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
-              className="absolute w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/85 border-2 border-amber-300 shadow-lg pointer-events-none"
-            />
+              ref={knobRef}
+              style={{ transform: 'translate3d(0px, 0px, 0)' }}
+              className="absolute w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-gradient-to-b from-white/95 to-slate-200/85 border-[3px] border-amber-400 shadow-[0_6px_18px_rgba(0,0,0,0.55)] pointer-events-none flex items-center justify-center will-change-transform"
+            >
+              <div className="w-4 h-4 rounded-full bg-amber-500/35 border border-amber-500/60" />
+            </div>
           </div>
         </div>
 
-        {/* RIGHT SIDE: Classic Mobile Gamepad Layout (LB/RB, VISER/TIR, ABXY Diamond) */}
+        {/* RIGHT SIDE: Larger Modern Mobile Shooter Controls (LB/RB, VISER/TIR, ABXY Diamond) */}
         <div
-          className="pointer-events-auto flex flex-col items-end gap-1.5 origin-bottom-right"
+          className="pointer-events-auto flex flex-col items-end gap-2 origin-bottom-right"
           style={{ transform: `scale(${btnScale})` }}
         >
-          {/* Shoulder Row: LB & RB */}
-          <div className="flex items-center gap-2">
+          {/* Shoulder Triggers Row: LB & RB */}
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onDodge();
               }}
-              className={`${padBtn} px-3.5 h-8 rounded-xl text-[10px] ${
+              className={`${padBtn} px-4.5 h-9.5 rounded-2xl text-[11px] border-2 ${
                 hud.dodgeIFrame
                   ? 'bg-sky-400 border-white text-[#0c0f14]'
-                  : 'bg-[rgba(14,18,26,0.88)] border-white/25 text-slate-100'
+                  : 'bg-[rgba(10,14,22,0.72)] border-white/25 text-slate-100'
               }`}
               aria-label="LB تفادي"
             >
-              LB {isArmed ? 'تفادي' : 'تفادي'}
+              LB تفادي
             </button>
 
             <button
@@ -640,41 +666,41 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 if (isArmed) onGunplay();
                 else onSpecial();
               }}
-              className={`${padBtn} px-3.5 h-8 rounded-xl text-[10px] ${
+              className={`${padBtn} px-4.5 h-9.5 rounded-2xl text-[11px] border-2 ${
                 isArmed
-                  ? 'bg-[rgba(14,18,26,0.88)] border-amber-400/55 text-amber-200'
-                  : 'bg-[rgba(14,18,26,0.88)] border-cyan-400/65 text-cyan-200'
+                  ? 'bg-[rgba(10,14,22,0.76)] border-amber-400/75 text-amber-200'
+                  : 'bg-[rgba(8,26,38,0.8)] border-cyan-400/80 text-cyan-200'
               }`}
               aria-label={isArmed ? 'RB مناورة' : 'RB كومبو خاص'}
             >
-              RB {isArmed ? 'مناورة' : 'كومبو'}
+              {isArmed ? 'RB مناورة' : 'RB كومبو'}
             </button>
           </div>
 
-          {/* Primary Triggers + ABXY Diamond */}
-          <div className="flex items-end gap-2.5 sm:gap-3">
-            {/* VISER + TIR Column */}
-            <div className="flex flex-col items-center gap-1.5">
+          {/* Primary Triggers (VISER + BIG TIR) + Larger ABXY Diamond */}
+          <div className="flex items-end gap-3 sm:gap-4">
+            {/* VISER + PRIMARY TIR */}
+            <div className="flex flex-col items-center gap-2">
               <button
                 type="button"
                 onPointerDown={handleViserDown}
                 onPointerUp={handleViserUp}
                 onPointerLeave={handleViserUp}
                 onPointerCancel={handleViserUp}
-                className={`${padBtn} w-14 h-11 rounded-xl text-[10px] ${
+                className={`${padBtn} w-18 h-13 sm:w-20 sm:h-14 rounded-2xl border-2 text-[10px] ${
                   isArmed
                     ? hud.isAiming
-                      ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                      : 'bg-[rgba(14,18,26,0.88)] border-sky-400/50 text-sky-200'
+                      ? 'bg-sky-500 border-white text-[#0c0f14]'
+                      : 'bg-[rgba(10,14,22,0.72)] border-sky-400/75 text-sky-100'
                     : hud.isBlocking || hud.dodgeIFrame
-                      ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                      : 'bg-[rgba(14,18,26,0.88)] border-sky-400/50 text-sky-200'
+                      ? 'bg-sky-500 border-white text-[#0c0f14]'
+                      : 'bg-[rgba(10,14,22,0.72)] border-sky-400/75 text-sky-100'
                 }`}
                 aria-label={isArmed ? 'VISER تصويب' : 'VISER دفاع وتفادي'}
               >
-                <span className="leading-none">VISER</span>
-                <span className="text-[8px] font-bold opacity-85 mt-0.5">
-                  {isArmed ? 'تصويب' : hud.dodgeIFrame ? 'حصانة' : 'دفاع/تفادي'}
+                {isArmed ? <Crosshair className="w-4 h-4 mb-0.5" /> : <Shield className="w-4 h-4 mb-0.5" />}
+                <span className="leading-none font-bold">
+                  {isArmed ? 'تصويب' : hud.dodgeIFrame ? 'حصانة' : 'دفاع'}
                 </span>
               </button>
 
@@ -684,23 +710,27 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 onPointerUp={handleTirUp}
                 onPointerLeave={handleTirCancel}
                 onPointerCancel={handleTirCancel}
-                className={`${padBtn} relative overflow-hidden w-16 h-16 sm:w-18 sm:h-18 text-[11px] ${
+                className={`${padBtn} relative overflow-hidden w-21 h-21 sm:w-24 sm:h-24 rounded-full border-[3px] ring-2 ring-white/15 shadow-[0_8px_28px_rgba(245,158,11,0.35)] ${
                   !isArmed && isPowerCharging
-                    ? 'bg-rose-500 border-amber-200 text-white'
+                    ? 'bg-rose-600 border-amber-200 text-white'
                     : !isArmed && hud.counterReady
                       ? 'bg-sky-400 border-white text-[#0c0f14]'
-                      : 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                      : 'bg-gradient-to-b from-amber-400 to-amber-600 border-amber-100 text-[#0c0f14]'
                 }`}
                 aria-label={isArmed ? 'TIR إطلاق نار' : 'TIR ضرب'}
               >
                 {!isArmed && isPowerCharging && (
                   <div
-                    className="absolute inset-x-0 bottom-0 bg-amber-300/45 pointer-events-none"
+                    className="absolute inset-x-0 bottom-0 bg-amber-200/45 pointer-events-none"
                     style={{ height: `${powerChargePct}%` }}
                   />
                 )}
-                <span className="relative z-10 leading-none">TIR</span>
-                <span className="relative z-10 text-[9px] font-bold mt-0.5 tabular-nums">
+                {isArmed ? (
+                  <Crosshair className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 stroke-[2.5]" />
+                ) : (
+                  <Zap className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 stroke-[2.5]" />
+                )}
+                <span className="relative z-10 text-[11px] sm:text-xs font-extrabold mt-0.5 tabular-nums leading-none">
                   {isArmed
                     ? 'إطلاق'
                     : isPowerCharging
@@ -708,26 +738,26 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                       : hud.counterReady
                         ? 'مضاد!'
                         : hud.comboStep > 0
-                          ? `ضرب ×${hud.comboStep}`
+                          ? `×${hud.comboStep}`
                           : 'ضرب'}
                 </span>
               </button>
             </div>
 
-            {/* ABXY Diamond */}
-            <div className="relative w-28 h-28 sm:w-30 sm:h-30">
-              {/* Y (Top) — Interact / Mode Toggle */}
+            {/* Larger Tactile ABXY Diamond */}
+            <div className="relative w-36 h-36 sm:w-40 sm:h-40">
+              {/* Y (Top) — Toggle Mode */}
               <button
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   onToggleCombatMode();
                 }}
-                className={`${padBtn} absolute top-0 left-1/2 -translate-x-1/2 w-10 h-10 text-[9px] bg-[rgba(14,18,26,0.9)] border-amber-400/60 text-amber-200`}
+                className={`${padBtn} absolute top-0 left-1/2 -translate-x-1/2 w-12 h-12 sm:w-13 sm:h-13 border-2 bg-[rgba(10,14,22,0.74)] border-amber-400/80 text-amber-200`}
                 aria-label="Y تفاعل / تبديل الوضع"
               >
-                <span className="leading-none">Y</span>
-                <span className="text-[7px] leading-none mt-0.5">وضع</span>
+                <span className="text-xs font-black leading-none">Y</span>
+                <span className="text-[9px] font-bold leading-none mt-0.5">وضع</span>
               </button>
 
               {/* X (Left) — Switch Weapon */}
@@ -737,11 +767,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                   e.stopPropagation();
                   onSwitchWeapon();
                 }}
-                className={`${padBtn} absolute left-0 top-1/2 -translate-y-1/2 w-10 h-10 text-[9px] bg-[rgba(14,18,26,0.9)] border-sky-400/60 text-sky-200`}
+                className={`${padBtn} absolute left-0 top-1/2 -translate-y-1/2 w-12 h-12 sm:w-13 sm:h-13 border-2 bg-[rgba(10,14,22,0.74)] border-sky-400/80 text-sky-200`}
                 aria-label="X تبديل السلاح"
               >
-                <span className="leading-none">X</span>
-                <span className="text-[7px] leading-none mt-0.5">سلاح</span>
+                <span className="text-xs font-black leading-none">X</span>
+                <span className="text-[9px] font-bold leading-none mt-0.5">سلاح</span>
               </button>
 
               {/* B (Right) — Reload (Armed) / Crouch (Unarmed) */}
@@ -752,19 +782,19 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                   if (isArmed) onReload();
                   else onCrouch(!hud.isCrouching);
                 }}
-                className={`${padBtn} absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 text-[9px] ${
+                className={`${padBtn} absolute right-0 top-1/2 -translate-y-1/2 w-12 h-12 sm:w-13 sm:h-13 border-2 ${
                   isArmed
                     ? hud.reloading
-                      ? 'bg-amber-500/35 border-amber-300 text-amber-100'
-                      : 'bg-[rgba(14,18,26,0.9)] border-rose-400/60 text-rose-200'
+                      ? 'bg-amber-500/40 border-amber-200 text-amber-100'
+                      : 'bg-[rgba(10,14,22,0.74)] border-rose-400/80 text-rose-200'
                     : hud.isCrouching
-                      ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                      : 'bg-[rgba(14,18,26,0.9)] border-rose-400/60 text-rose-200'
+                      ? 'bg-sky-500 border-white text-[#0c0f14]'
+                      : 'bg-[rgba(10,14,22,0.74)] border-rose-400/80 text-rose-200'
                 }`}
                 aria-label={isArmed ? 'B تلقيم' : 'B انحناء'}
               >
-                <span className="leading-none">B</span>
-                <span className="text-[7px] leading-none mt-0.5 tabular-nums">
+                <span className="text-xs font-black leading-none">B</span>
+                <span className="text-[9px] font-bold leading-none mt-0.5 tabular-nums">
                   {isArmed ? (hud.reloading ? `${Math.round(hud.reloadProgress * 100)}%` : 'تلقيم') : 'انحناء'}
                 </span>
               </button>
@@ -776,15 +806,15 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                   e.stopPropagation();
                   onJump();
                 }}
-                className={`${padBtn} absolute bottom-0 left-1/2 -translate-x-1/2 w-10 h-10 text-[9px] ${
+                className={`${padBtn} absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-12 sm:w-13 sm:h-13 border-2 ${
                   hud.nearObstacle
-                    ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                    : 'bg-[rgba(14,18,26,0.9)] border-emerald-400/60 text-emerald-200'
+                    ? 'bg-emerald-400 border-white text-[#0c0f14]'
+                    : 'bg-[rgba(10,14,22,0.74)] border-emerald-400/80 text-emerald-200'
                 }`}
                 aria-label="A قفز"
               >
-                <span className="leading-none">A</span>
-                <span className="text-[7px] leading-none mt-0.5">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
+                <span className="text-xs font-black leading-none">A</span>
+                <span className="text-[9px] font-bold leading-none mt-0.5">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
               </button>
             </div>
           </div>

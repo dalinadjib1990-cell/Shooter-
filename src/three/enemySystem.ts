@@ -708,11 +708,16 @@ export class EnemyManager {
     try {
       const gltf = await this.loader.loadAsync(url);
       const grp = gltf.scene;
+      const isMobile =
+        typeof window !== 'undefined' &&
+        ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+          navigator.maxTouchPoints > 0 ||
+          window.innerWidth <= 920);
       grp.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
-          m.castShadow = true;
-          m.receiveShadow = true;
+          m.castShadow = !isMobile;
+          m.receiveShadow = !isMobile;
         }
       });
       // Normalize weapon length to ~0.78m for enemy rifle prop
@@ -814,18 +819,37 @@ export class EnemyManager {
     // Clone rigged hierarchy safely via SkeletonUtils (shared geometry, independent skeleton!)
     const modelRoot = SkeletonUtils.clone(tpl.prototype);
     const materials: THREE.MeshStandardMaterial[] = [];
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth <= 920);
     modelRoot.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.material) {
         const clonedMat = (m.material as THREE.MeshStandardMaterial).clone();
         m.material = clonedMat;
-        m.castShadow = true;
-        m.receiveShadow = true;
+        m.castShadow = !isMobile;
+        m.receiveShadow = !isMobile;
         m.frustumCulled = false;
         materials.push(clonedMat);
       }
     });
     group.add(modelRoot);
+
+    // Lightweight ground contact shadow disc (instant visual grounding at near-zero GPU cost!)
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.46, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      }),
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.012;
+    group.add(shadowDisc);
 
     // Attach real metallic weapon prop onto Chest pointing horizontally straight forward (+Z)!
     // (smg.glb, assault_rifle.glb, sniper.glb, bullpup.glb all have barrel along +X -> ry = -PI/2 maps +X to +Z!)

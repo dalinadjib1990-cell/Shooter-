@@ -121,6 +121,7 @@ export class ShooterSceneManager {
   private readonly container: HTMLElement;
   private readonly onStateChange: (snapshot: SceneSnapshot) => void;
   private readonly isSoftwareGl: boolean;
+  private readonly isMobileDevice: boolean;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
@@ -382,6 +383,11 @@ export class ShooterSceneManager {
     this.container = container;
     this.onStateChange = onStateChange;
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth <= 920);
     this.audio.preloadDefaultAssets();
 
     this.gamepad = new GamepadController((connected, name) => {
@@ -419,16 +425,18 @@ export class ShooterSceneManager {
     });
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobileDevice,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.35 : 2),
+    );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.maxAnisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    this.renderer.shadowMap.type = this.isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.maxAnisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.isMobileDevice ? 4 : 8);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -477,7 +485,8 @@ export class ShooterSceneManager {
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
     keyLight.position.set(4.5, 7.5, 5.2);
     keyLight.castShadow = !this.isSoftwareGl;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    const shadowRes = this.isMobileDevice ? 1024 : 2048;
+    keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 30;
     const d = 8;
@@ -3376,21 +3385,29 @@ export class ShooterSceneManager {
 
     const hasInput = !this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && _moveDir.lengthSq() > 0.01;
     // BASE MOVEMENT FIX: never let a lingering combat or transition lock trap walking!
+    // Pushing the stick firmly smoothly cancels combat/special animations after 0.24s so movement feels effortless!
+    const hardStick = _moveDir.lengthSq() > 0.14;
     if (hasInput && this.actionLockTimer > 0) {
-      if (this.combat.activeMove && this.combat.canCancelIntoNext) {
+      const canMoveCancelCombat =
+        this.combat.activeMove &&
+        (this.combat.canCancelIntoNext || (hardStick && this.combat.moveElapsed >= 0.24));
+      if (canMoveCancelCombat) {
         this.actionLockTimer = 0;
         this.combat.activeMove = null;
         this.combat.clearSpecialQueue();
+        this.combat.state = 'moving';
         this.activeStrike = null;
       } else if (
         !this.combat.activeMove &&
         this.reloadTimer <= 0 &&
         this.weaponSwapTimer <= 0 &&
-        (this.playHud.stateName === 'change_dir' ||
+        (hardStick ||
+          this.playHud.stateName === 'change_dir' ||
           this.playHud.stateName === 'jump_down' ||
           this.playHud.stateName === 'idle')
       ) {
         this.actionLockTimer = 0;
+        this.activeStrike = null;
       }
     }
     if (hasInput) {
@@ -3398,15 +3415,15 @@ export class ShooterSceneManager {
       _moveDir.normalize();
       const targetVx = _moveDir.x * maxSpeed * mag;
       const targetVz = _moveDir.z * maxSpeed * mag;
-      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 11, dt);
-      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 11, dt);
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 18, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 18, dt);
 
       const targetYaw = Math.atan2(_moveDir.x, _moveDir.z);
       let diff = targetYaw - this.playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
 
-      // Trigger real Mixamo "Change Direction" clip on sharp >105° turn while running!
+      // Trigger real Mixamo "Change Direction" clip on sharp >115° turn while running!
       const speedNow = Math.hypot(this.playerVel.x, this.playerVel.z);
       if (
         this.activePreset === 'desert_warrior' &&
@@ -3415,20 +3432,20 @@ export class ShooterSceneManager {
         !this.virtualCrouch &&
         this.actionLockTimer <= 0 &&
         this.sharpTurnCooldown <= 0 &&
-        speedNow > 3.6 &&
-        Math.abs(diff) > 1.85
+        speedNow > 4.4 &&
+        Math.abs(diff) > 2.0
       ) {
-        this.sharpTurnCooldown = 0.8;
-        this.actionLockTimer = 0.34;
-        this.playClipById('change_dir', 0.08, true, 1.5);
+        this.sharpTurnCooldown = 1.0;
+        this.actionLockTimer = 0.22;
+        this.playClipById('change_dir', 0.08, true, 1.75);
         this.playHud.activeAction = 'تغيير اتجاه سريع';
         this.playHud.stateName = 'change_dir';
       }
 
-      this.playerYaw += diff * Math.min(1, dt * 12);
+      this.playerYaw += diff * Math.min(1, dt * 18);
     } else {
-      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 12, dt);
-      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 12, dt);
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 17, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 17, dt);
     }
 
     // Gravity & Jump
@@ -3536,11 +3553,11 @@ export class ShooterSceneManager {
       } else if (horizSpeed > 0.35) {
         if (this.activePreset === 'desert_warrior') {
           if (this.weaponClass === 'firearm') {
-            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 2.6, 1.0, 1.85);
-            this.playClipById('walk_rifle', 0.14, false, walkSpeedScale);
+            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 2.4, 1.15, 2.0);
+            this.playClipById('walk_rifle', 0.11, false, walkSpeedScale);
           } else {
-            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 3.2, 0.9, 1.55);
-            this.playClipById('walk_fwd_left', 0.14, false, walkSpeedScale);
+            const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 2.8, 1.05, 1.75);
+            this.playClipById('walk_fwd_left', 0.11, false, walkSpeedScale);
           }
         } else {
           this.playSlotAction('walk', 0.18);
@@ -3593,9 +3610,9 @@ export class ShooterSceneManager {
       _camGoalPos.y += (Math.random() - 0.5) * this.camShake * 0.65;
     }
 
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 9, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camGoalPos.y, 9, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 9, dt);
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 13, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camGoalPos.y, 13, dt);
+    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 13, dt);
     this.camera.lookAt(_camGoalTarget);
 
     // Animate target drones (with real damped knockback & stagger feedback!)
@@ -3638,7 +3655,7 @@ export class ShooterSceneManager {
     });
 
     this.hudSyncTimer += dt;
-    if (this.hudSyncTimer > 0.12) {
+    if (this.hudSyncTimer > 0.18) {
       this.hudSyncTimer = 0;
       this.emitState();
     }
@@ -3807,6 +3824,9 @@ export class ShooterSceneManager {
     const height = Math.max(this.container.clientHeight, 1);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.35 : 2),
+    );
     this.renderer.setSize(width, height);
   };
 

@@ -1,0 +1,12 @@
+{
+  "name": "Shooter 3D",
+  "short_name": "Shooter 3D",
+  "description": "لعبة Shooter 3D واستوديو الشخصيات والحركات",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c0f14",
+  "theme_color": "#0c0f14",
+  "lang": "ar",
+  "dir": "rtl"
+}
