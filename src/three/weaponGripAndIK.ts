@@ -48,35 +48,24 @@ export function collectArmBonesForIK(model: THREE.Object3D): ArmBonesForIK | nul
   };
 }
 
-// Verified realistic grip finger quaternions derived straight from Desert Warrior's Mixamo
-// rifle_fire.json & walk_rifle.json tracks (natural asymmetric curves, NEVER rigid fists!)
+// The model has only Thumb + Index chains, and the Index chain skins all four fingers,
+// so it must curl far enough to close the whole hand. Angles are radians about local +X.
+const curl = (angle: number) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle);
+const thumb = (x: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, 0, z, 'ZXY'));
+
 const RIGHT_GRIP_QUATS = {
-  thumb1: new THREE.Quaternion(0.374, -0.080, 0.035, 0.923),
-  thumb2: new THREE.Quaternion(-0.208, -0.189, 0.283, 0.917),
-  thumb3: new THREE.Quaternion(0.06, -0.04, 0.14, 0.988),
-  // Trigger finger rests slightly straighter forward than wrapped thumb
-  index1: new THREE.Quaternion(0.115, 0.008, 0.045, 0.992),
-  index2: new THREE.Quaternion(0.24, 0.015, 0.18, 0.954),
-  index3: new THREE.Quaternion(0.18, 0, 0.1, 0.978),
+  thumb1: thumb(0.65, -0.3), thumb2: curl(0.45), thumb3: curl(0.35),
+  index1: curl(0.95), index2: curl(1.25), index3: curl(0.75),
 };
 
 const RIGHT_PISTOL_QUATS = {
-  thumb1: new THREE.Quaternion(0.35, -0.06, 0.02, 0.935),
-  thumb2: new THREE.Quaternion(-0.14, -0.12, 0.20, 0.962),
-  thumb3: new THREE.Quaternion(0.04, -0.02, 0.10, 0.994),
-  index1: new THREE.Quaternion(0.09, 0.01, 0.03, 0.995),
-  index2: new THREE.Quaternion(0.19, 0.01, 0.12, 0.974),
-  index3: new THREE.Quaternion(0.12, 0, 0.07, 0.99),
+  thumb1: thumb(0.6, -0.3), thumb2: curl(0.4), thumb3: curl(0.3),
+  index1: curl(1.0), index2: curl(1.3), index3: curl(0.8),
 };
 
 const LEFT_SUPPORT_QUATS = {
-  // Thumb rides up along side of handguard (C-clamp / cradle), index wraps gently underneath
-  thumb1: new THREE.Quaternion(0.24, -0.06, 0.12, 0.962),
-  thumb2: new THREE.Quaternion(-0.12, 0.12, -0.08, 0.982),
-  thumb3: new THREE.Quaternion(0.02, 0, -0.04, 0.999),
-  index1: new THREE.Quaternion(0.36, 0.03, -0.03, 0.932),
-  index2: new THREE.Quaternion(0.62, -0.05, 0.12, 0.774),
-  index3: new THREE.Quaternion(0.28, -0.02, 0.05, 0.958),
+  thumb1: thumb(0.45, 0.3), thumb2: curl(0.3), thumb3: curl(0.2),
+  index1: curl(0.7), index2: curl(0.95), index3: curl(0.6),
 };
 
 /**
@@ -117,11 +106,9 @@ const _pRoot = new THREE.Vector3();
 const _pMid = new THREE.Vector3();
 const _pEnd = new THREE.Vector3();
 const _targetWrist = new THREE.Vector3();
-const _palmOffsetWorld = new THREE.Vector3();
 const _toTarget = new THREE.Vector3();
 const _dirToTarget = new THREE.Vector3();
 const _poleDir = new THREE.Vector3();
-const _bendNormal = new THREE.Vector3();
 const _bendAxis = new THREE.Vector3();
 const _desiredMid = new THREE.Vector3();
 const _upperDesired = new THREE.Vector3();
@@ -133,6 +120,7 @@ const _parentWQ = new THREE.Quaternion();
 const _curWQ = new THREE.Quaternion();
 const _goalWQ = new THREE.Quaternion();
 const _handBasis = new THREE.Matrix4();
+const _handGoalQ = new THREE.Quaternion();
 const _hx = new THREE.Vector3();
 const _hy = new THREE.Vector3();
 const _hz = new THREE.Vector3();
@@ -167,11 +155,27 @@ export function solveLeftHandIK(
   const lenFore = _pMid.distanceTo(_pEnd);
   if (lenUpper < 0.01 || lenFore < 0.01) return;
 
-  // Offset target slightly backward along LeftHand -> palm center (~9.26 cm * scale) so the PALM lands on the forend!
+  _charLeft.crossVectors(_worldUp, charForwardWorld).normalize();
+  // Desired hand orientation: +Y = fingers (across the handguard), +Z = palm facing up
+  _hy
+    .copy(weaponForwardWorld)
+    .normalize()
+    .multiplyScalar(isPistol ? 0.55 : 0.25)
+    .addScaledVector(_worldUp, isPistol ? 0.35 : 0.62)
+    .addScaledVector(_charLeft, -0.74)
+    .normalize();
+  _hz.copy(_worldUp).addScaledVector(_charLeft, -0.35).normalize();
+  _hx.crossVectors(_hy, _hz).normalize();
+  _hz.crossVectors(_hx, _hy).normalize();
+  _handBasis.makeBasis(_hx, _hy, _hz);
+  _handGoalQ.setFromRotationMatrix(_handBasis);
+
+  // Wrist sits one palm-length behind the anchor and slightly under it, so the PALM touches the forend
   const palmDist = Math.min(lenFore * 0.36, lenUpper * 0.44);
-  leftHand.getWorldQuaternion(_curWQ);
-  _palmOffsetWorld.set(0, 1, 0).applyQuaternion(_curWQ).normalize().multiplyScalar(palmDist * 0.72);
-  _targetWrist.copy(supportAnchorWorld).sub(_palmOffsetWorld);
+  _targetWrist
+    .copy(supportAnchorWorld)
+    .addScaledVector(_hy, -palmDist * 0.72)
+    .addScaledVector(_hz, -palmDist * 0.3);
 
   // Pull slightly closer if weapon sits very far downrange so arm never hyper-extends/pops
   _toTarget.copy(_targetWrist).sub(_pRoot);
@@ -183,7 +187,6 @@ export function solveLeftHandIK(
   _dirToTarget.copy(_toTarget).divideScalar(rawDist);
 
   // Exact Law-of-Cosines elbow position along natural downward-outward pole vector!
-  _charLeft.crossVectors(_worldUp, charForwardWorld).normalize();
   _charBack.copy(charForwardWorld).negate().normalize();
   _poleDir
     .set(0, -1.0, 0)
@@ -240,34 +243,16 @@ export function solveLeftHandIK(
   }
   leftForeArm.updateWorldMatrix(true, true);
 
-  // 3) Gently orient LeftHand palm inward/upward cradling the underside of the handguard/pump
-  _bendNormal.copy(weaponForwardWorld).normalize();
-  if (_bendNormal.lengthSq() > 0.001) {
-    // Mixamo LeftHand local axes: +Y = fingers (wrap slightly upward-right across forend), +Z = palm facing UP/inward
-    _hy
-      .copy(_bendNormal)
-      .multiplyScalar(isPistol ? 0.55 : 0.25)
-      .addScaledVector(_worldUp, isPistol ? 0.35 : 0.62)
-      .addScaledVector(_charLeft, isPistol ? -0.75 : -0.74)
-      .normalize();
-    _hz.copy(_worldUp).addScaledVector(_charLeft, -0.35).normalize();
-    _hx.crossVectors(_hy, _hz);
-    if (_hx.lengthSq() > 0.0001) {
-      _hx.normalize();
-      _hz.crossVectors(_hx, _hy).normalize();
-      _handBasis.makeBasis(_hx, _hy, _hz);
-      _goalWQ.setFromRotationMatrix(_handBasis);
-      leftHand.getWorldQuaternion(_curWQ);
-      _goalWQ.copy(_curWQ).slerp(_goalWQ, w * 0.72);
-      if (leftHand.parent) {
-        leftHand.parent.getWorldQuaternion(_parentWQ);
-        leftHand.quaternion.copy(_parentWQ).invert().multiply(_goalWQ);
-      }
-    }
+  // 3) Turn the wrist to the same orientation that was used to place it
+  if (leftHand.parent) {
+    leftHand.getWorldQuaternion(_curWQ);
+    _goalWQ.copy(_curWQ).slerp(_handGoalQ, w);
+    leftHand.parent.getWorldQuaternion(_parentWQ);
+    leftHand.quaternion.copy(_parentWQ).invert().multiply(_goalWQ);
   }
 }
 
-const UPPER_BODY_BONE_RE = /Spine|Neck|Head|Shoulder|Arm|ForeArm|Hand|Thumb|Index/i;
+export const UPPER_BODY_BONE_RE = /Spine|Neck|Head|Shoulder|Arm|ForeArm|Hand|Thumb|Index/i;
 
 /**
  * Generates a real `armed_run` clip by blending:

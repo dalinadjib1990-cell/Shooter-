@@ -336,7 +336,7 @@ export function attachDesertWarriorWeapons(
   //   Thumb1=(3.21, 6.16, 0.00), Index1=(0.00, 12.83, 0.11) => midpoint=(1.60, 9.50, 0.06) cm
   const firearmHandPivot = new THREE.Group();
   firearmHandPivot.name = 'DW_FirearmHandPivot';
-  firearmHandPivot.position.set(0.0155 * s, 0.098 * s, 0.009 * s);
+  firearmHandPivot.position.set(0.0155 * s, 0.098 * s, 0.025 * s);
   firearmHandPivot.quaternion.copy(firearmBaseQuat);
   handContainer.add(firearmHandPivot);
 

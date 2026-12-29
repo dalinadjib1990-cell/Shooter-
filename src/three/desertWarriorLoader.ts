@@ -306,45 +306,50 @@ export function createDesertWarriorProceduralFallbacks(
   const results: Array<{ id: string; name: string; slot: 'idle' | 'run' | 'walk' | 'custom'; clip: THREE.AnimationClip; note: string }> = [];
 
   // 1) Normal Relaxed Closed-Hand Standing Idle (arms lowered close beside thighs, fingers gently closed!)
-  const ti = [0, 1.3, 2.6];
-  const closedQ = (bone: string, q: [number, number, number, number]) => {
-    if (!restMap.has(bone)) return null;
-    const vals: number[] = [];
-    for (let i = 0; i < ti.length; i++) vals.push(q[0], q[1], q[2], q[3]);
-    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, ti, vals);
-  };
+  const ti = [0, 1, 2, 3, 4, 5, 6];
+  // Same value on every key (fingers), rotation about local +X
+  const curlQ = (bone: string, angle: number) =>
+    trackQ(bone, ti, ti.map((): [number, number, number] => [angle, 0, 0]));
+  // wave(base, amp, cycles): seamless looping motion over the 6 s clip
+  const wave = (base: number, amp: number, cycles: number, phase = 0) =>
+    ti.map((t) => base + amp * Math.sin((t / 6) * Math.PI * 2 * cycles + phase));
+  const xyz = (x: number[], y: number[], z: number[]) =>
+    ti.map((_, i): [number, number, number] => [x[i], y[i], z[i]]);
+  const c = (v: number) => ti.map(() => v);
   const idleTracks = [
-    trackHipY(ti, [0, -0.7, 0]),
-    trackQ('mixamorigSpine', ti, [[0.02, 0, 0], [0.04, 0, 0], [0.02, 0, 0]]),
-    trackQ('mixamorigSpine1', ti, [[0.015, 0, 0], [0.032, 0, 0], [0.015, 0, 0]]),
-    trackQ('mixamorigHead', ti, [[-0.02, 0.03, 0], [-0.035, -0.03, 0], [-0.02, 0.03, 0]]),
-    // Lower arms flush close beside thighs (1.44 rad lowers cleanly past the flared screenshot angle)
-    trackQ('mixamorigLeftArm', ti, [[1.44, 0, 0.04], [1.43, 0, 0.055], [1.44, 0, 0.04]]),
-    trackQ('mixamorigLeftForeArm', ti, [[0, 0, 0.16], [0, 0, 0.2], [0, 0, 0.16]]),
-    trackQ('mixamorigRightArm', ti, [[1.44, 0, -0.04], [1.43, 0, -0.055], [1.44, 0, -0.04]]),
-    trackQ('mixamorigRightForeArm', ti, [[0, 0, -0.16], [0, 0, -0.2], [0, 0, -0.16]]),
-    // Natural slight inward wrist relax + CLOSED hands (verified from walk_rifle.json curl signs!)
-    trackQ('mixamorigLeftHand', ti, [[0, 0, -0.06], [0, 0, -0.06], [0, 0, -0.06]]),
-    trackQ('mixamorigRightHand', ti, [[0, 0, 0.06], [0, 0, 0.06], [0, 0, 0.06]]),
-    closedQ('mixamorigRightHandThumb1', [0.34, -0.04, -0.08, 0.936]),
-    closedQ('mixamorigRightHandThumb2', [-0.18, -0.18, 0.14, 0.956]),
-    closedQ('mixamorigRightHandIndex1', [0.22, 0, 0.02, 0.975]),
-    closedQ('mixamorigRightHandIndex2', [0.46, 0.02, 0, 0.888]),
-    closedQ('mixamorigLeftHandThumb1', [0.28, -0.06, 0.14, 0.948]),
-    closedQ('mixamorigLeftHandIndex1', [0.35, 0.03, -0.03, 0.936]),
-    closedQ('mixamorigLeftHandIndex2', [0.58, -0.04, 0.08, 0.81]),
-    // Grounded relaxed knees
-    trackQ('mixamorigLeftUpLeg', ti, [[0.04, 0.03, 0], [0.055, 0.03, 0], [0.04, 0.03, 0]]),
-    trackQ('mixamorigLeftLeg', ti, [[-0.06, 0, 0], [-0.085, 0, 0], [-0.06, 0, 0]]),
-    trackQ('mixamorigRightUpLeg', ti, [[0.02, -0.03, 0], [0.035, -0.03, 0], [0.02, -0.03, 0]]),
-    trackQ('mixamorigRightLeg', ti, [[-0.05, 0, 0], [-0.075, 0, 0], [-0.05, 0, 0]]),
+    trackHipY(ti, wave(-1.0, 0.35, 2)),
+    // Breathing chest + slow weight shift from leg to leg
+    trackQ('mixamorigSpine', ti, xyz(wave(0.07, 0.015, 2), wave(0, 0.04, 1), wave(0, 0.02, 1))),
+    trackQ('mixamorigSpine1', ti, xyz(wave(0.03, 0.022, 2), wave(0, 0.02, 1), c(0))),
+    trackQ('mixamorigHead', ti, xyz(wave(-0.05, 0.02, 2), wave(0, 0.28, 1), c(0))),
+    // Arms slightly out from the vest, elbows bent: ready, not hanging
+    trackQ('mixamorigLeftArm', ti, xyz(wave(1.3, 0.02, 2), c(0), wave(0.06, 0.03, 2))),
+    trackQ('mixamorigLeftForeArm', ti, xyz(c(0), c(0), wave(0.45, 0.05, 2, 1))),
+    trackQ('mixamorigRightArm', ti, xyz(wave(1.3, 0.02, 2), c(0), wave(-0.06, 0.03, 2))),
+    trackQ('mixamorigRightForeArm', ti, xyz(c(0), c(0), wave(-0.45, 0.05, 2, 2))),
+    // Closed fists
+    curlQ('mixamorigLeftHandIndex1', 0.95),
+    curlQ('mixamorigLeftHandIndex2', 1.25),
+    curlQ('mixamorigLeftHandIndex3', 0.8),
+    curlQ('mixamorigRightHandIndex1', 0.95),
+    curlQ('mixamorigRightHandIndex2', 1.25),
+    curlQ('mixamorigRightHandIndex3', 0.8),
+    curlQ('mixamorigLeftHandThumb1', 0.55),
+    curlQ('mixamorigLeftHandThumb2', 0.45),
+    curlQ('mixamorigRightHandThumb1', 0.55),
+    curlQ('mixamorigRightHandThumb2', 0.45),
+    // Soft knees
+    trackQ('mixamorigLeftUpLeg', ti, xyz(wave(0.07, 0.025, 1), c(0.05), c(0))),
+    trackQ('mixamorigLeftLeg', ti, xyz(wave(-0.12, 0.04, 1), c(0), c(0))),
+    trackQ('mixamorigRightUpLeg', ti, xyz(wave(0.02, 0.025, 1, Math.PI), c(-0.05), c(0))),
+    trackQ('mixamorigRightLeg', ti, xyz(wave(-0.08, 0.04, 1, Math.PI), c(0), c(0))),
   ].filter(Boolean) as THREE.KeyframeTrack[];
   results.push({
     id: 'proc_idle',
-    name: 'وقوف طبيعي بيدين مغلقتين',
+    name: 'وقوف استعداد حيوي',
     slot: 'idle',
-    clip: new THREE.AnimationClip('proc_idle', 2.6, idleTracks),
-    note: 'وقوف عادي هادئ: ذراعان منخفضتان بجانب الجسم وأصابع مغلقة',
+    clip: new THREE.AnimationClip('proc_idle', 6, idleTracks),
+    note: 'تنفس وتبديل ثقل الجسم والتفاتة رأس مع قبضتين مغلقتين',
   });
 
   // 2) Sprint (energetic forward lean run cycle around actual rest bones)

@@ -28,6 +28,7 @@ import {
 import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarriorWeapons';
 import {
   applyWeaponFingerGrip,
+  UPPER_BODY_BONE_RE,
   buildArmedRunClip,
   solveLeftHandIK,
   type ArmBonesForIK,
@@ -210,6 +211,9 @@ export class ShooterSceneManager {
   private meleeCooldown = 0;
   private reloadTimer = 0;
   private actionLockTimer = 0;
+  private swapAction: THREE.AnimationAction | null = null;
+  private swapActionTimer = 0;
+  private readonly swapClips = new Map<string, THREE.AnimationClip>();
   private camShake = 0;
   private camOrbitYaw = Math.PI; // Behind player looking +Z
   private camOrbitPitch = 0.24;
@@ -657,6 +661,7 @@ export class ShooterSceneManager {
   }
 
   private clearActiveCharacter(): void {
+    this.stopSwapAnimation();
     if (this.weaponRig) {
       this.weaponRig.dispose();
       this.weaponRig = null;
@@ -798,7 +803,7 @@ export class ShooterSceneManager {
       this.clipRecords = [...fallbackRecords, ...libraryRecords];
 
       // Preload core animations so first combat, armed walking, firing, and drawing feel instantaneous
-      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'jump'];
+      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'rifle_unequip', 'jump'];
       await Promise.all(
         coreIds.map(async (id) => {
           const rec = this.clipRecords.find((r) => r.item.id === id);
@@ -1291,10 +1296,13 @@ export class ShooterSceneManager {
     hardSwitch = false,
   ): boolean {
     if (!this.mixer || !rec.activeClip) return false;
+    // Attacks, jumps and hit reactions interrupt a draw/holster in progress
+    if (loopOnce) this.stopSwapAnimation(0.1);
     const nextAction = this.mixer.clipAction(rec.activeClip);
 
     if (hardSwitch) {
       // Stop & clear ALL stale actions immediately so transitions never hang or blend into the old move
+      this.stopSwapAnimation();
       this.mixer.stopAllAction();
       this.previousAction = null;
       nextAction.reset();
@@ -1681,6 +1689,48 @@ export class ShooterSceneManager {
     this.syncAmmoHud();
   }
 
+  private stopSwapAnimation(fade = 0): void {
+    if (this.swapAction) {
+      if (fade > 0) this.swapAction.fadeOut(fade);
+      else this.swapAction.stop();
+    }
+    this.swapAction = null;
+    this.swapActionTimer = 0;
+  }
+
+  /**
+   * Plays one segment of a draw/holster clip on the upper body only (legs keep walking).
+   * Returns the seconds until the hand reaches the weapon, when the sockets are swapped.
+   */
+  private playSwapAnimation(kind: 'draw' | 'stow' | 'side'): number {
+    // Seconds inside the source FBX: [clip id, start, hand-on-weapon, end, speed]
+    const [id, start, grab, end, speed] = {
+      draw: ['rifle_unequip', 0.3, 1.2, 2.7, 1.9],
+      stow: ['rifle_unequip', 4.2, 5.4, 6.6, 1.9],
+      side: ['rifle_equip', 0.9, 1.45, 2.0, 1.6],
+    }[kind] as [string, number, number, number, number];
+
+    this.stopSwapAnimation();
+    const source = this.clipRecords.find((r) => r.item.id === id)?.activeClip;
+    if (!this.mixer || !source) return 0.2;
+
+    let clip = this.swapClips.get(kind);
+    if (!clip) {
+      const cut = THREE.AnimationUtils.subclip(source, `swap_${kind}`, Math.round(start * 30), Math.round(end * 30), 30);
+      clip = new THREE.AnimationClip(cut.name, cut.duration, cut.tracks.filter((t) => UPPER_BODY_BONE_RE.test(t.name.split('.')[0])));
+      this.swapClips.set(kind, clip);
+    }
+    const action = this.mixer.clipAction(clip);
+    action.reset();
+    action.loop = THREE.LoopOnce;
+    action.clampWhenFinished = true;
+    // The mixer averages by weight, so a large weight lets the arms override locomotion
+    action.setEffectiveTimeScale(speed).setEffectiveWeight(30).fadeIn(0.15).play();
+    this.swapAction = action;
+    this.swapActionTimer = (end - start) / speed;
+    return (grab - start) / speed;
+  }
+
   public selectWeapon(id: WeaponId): void {
     if (this.isDeadState) return;
     if (id === this.weaponId && this.pendingSwapWeaponId === null) return;
@@ -1696,19 +1746,18 @@ export class ShooterSceneManager {
     this.playHud.isAiming = false;
     this.virtualFireHold = false;
 
-    const isHolstering = this.weaponId !== 'unarmed' && WEAPON_SPECS[this.weaponId].weaponClass === 'firearm';
     this.audio.playEquip(id);
 
     if (this.mode === 'play' && this.activePreset === 'desert_warrior') {
-      // Smooth holster/draw swap: swap parent socket mid-animation as hand reaches pocket/back!
-      const holsteringToUnarmed = isHolstering && id === 'unarmed';
+      const prev = WEAPON_SPECS[this.weaponId];
+      // Long gun -> anything that is not a long gun: put it on the back.
+      // Anything -> long gun: reach over the shoulder for it. Pistol/knife: side draw.
+      const kind = spec.canHolsterOnBack ? 'draw' : prev.canHolsterOnBack ? 'stow' : 'side';
       this.pendingSwapWeaponId = id;
-      this.weaponSwapTimer = 0.2;
+      this.weaponSwapTimer = this.playSwapAnimation(kind);
       this.playHud.weaponSwitching = true;
-      this.actionLockTimer = 0.38;
       this.playHud.activeAction = id === 'unarmed' ? 'إعادة السلاح للظهر' : `سحب: ${spec.shortAr}`;
       this.playHud.stateName = id === 'unarmed' ? 'weapon_holster' : 'weapon_equip';
-      this.playClipById(holsteringToUnarmed ? 'rifle_unequip' : 'rifle_equip', 0.08, true, holsteringToUnarmed ? 3.2 : 2.6);
       this.emitState();
       return;
     }
@@ -2158,7 +2207,7 @@ export class ShooterSceneManager {
 
   // --- Combat & VFX Actions ---
   public triggerShoot(): void {
-    if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0 || this.weaponSwapTimer > 0) return;
+    if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0 || this.weaponSwapTimer > 0 || this.swapActionTimer > 0) return;
 
     // Auto-equip primary firearm if user clicks Shoot in Studio mode
     if (this.weaponClass !== 'firearm' && this.activePreset === 'desert_warrior') {
@@ -2375,6 +2424,11 @@ export class ShooterSceneManager {
   }
 
   private updatePlayMode(dt: number): void {
+    if (this.swapActionTimer > 0) {
+      this.swapActionTimer -= dt;
+      if (this.swapActionTimer <= 0 || this.isDeadState) this.stopSwapAnimation(0.2);
+    }
+
     // Timed back-holster ↔ hand weapon swap transition
     if (this.weaponSwapTimer > 0) {
       this.weaponSwapTimer -= dt;
@@ -2385,14 +2439,6 @@ export class ShooterSceneManager {
           const nextId = this.pendingSwapWeaponId;
           this.pendingSwapWeaponId = null;
           this.applyLoadoutImmediate(nextId);
-          // Immediately transition into real Mixamo rifle hold (or lowered closed-hand unarmed idle)
-          if (this.activePreset === 'desert_warrior') {
-            if (WEAPON_SPECS[nextId].weaponClass === 'firearm') {
-              this.playClipById('walk_rifle', 0.12, false, 0.05);
-            } else if (nextId === 'unarmed') {
-              this.playClipById('proc_idle', 0.14, false, 1.0);
-            }
-          }
         }
         this.emitState();
       }
@@ -2762,6 +2808,7 @@ export class ShooterSceneManager {
       const armedPoseActive =
         isArmed &&
         !inSwap &&
+        this.swapActionTimer <= 0 &&
         !reloadReleasesLeftHand &&
         (this.activeClipId === 'walk_rifle' ||
           this.activeClipId === 'armed_run' ||
@@ -2778,7 +2825,7 @@ export class ShooterSceneManager {
       this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
 
       // Step 1: Orient weapon socket cleanly (aimed downrange on Aim/Fire/Pistol, or natural two-hand carry on Walk/Run)
-      if (isArmed && !inReload && !inSwap) {
+      if (isArmed && !inReload && !inSwap && this.swapActionTimer <= 0) {
         const aimingOrFiring =
           this.mode === 'play' &&
           (this.virtualAim ||
