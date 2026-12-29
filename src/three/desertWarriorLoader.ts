@@ -242,11 +242,14 @@ export async function loadDesertWarriorAnimClip(
       if (tr.values.length < 3) continue;
 
       const f0y = tr.values[1];
+      const maxDropY = -restHipsPosition.y * 0.56;
       const out = new Float32Array(tr.values.length);
       for (let i = 0; i < tr.values.length; i += 3) {
         out[i] = restHipsPosition.x;
+        const deltaY = tr.values[i + 1] - f0y;
+        const clampedDelta = Math.max(maxDropY, Math.min(restHipsPosition.y * 1.15, deltaY));
         out[i + 1] = preserveVerticalHip
-          ? restHipsPosition.y + (tr.values[i + 1] - f0y)
+          ? restHipsPosition.y + clampedDelta
           : restHipsPosition.y;
         out[i + 2] = restHipsPosition.z;
       }

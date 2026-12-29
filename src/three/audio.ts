@@ -29,7 +29,13 @@ const DEFAULT_AUDIO_URLS: Record<string, string> = {
   shell_bounce: '/assets/aistudio/freesound_community-30-shell-bouncing-87453_30fd55f0.mp3',
   hit_impact: '/assets/aistudio/sfxmint-impact-gunshot-09_1a5855cf.wav',
   explosion_far: '/assets/aistudio/mixkit-epic-impact-afar-explosion-2782_92bda242.wav',
+  punch_whoosh_hit: '/assets/aistudio/khoamthanh-punch-sound-effect-7ehhx2evi5k-500092_10c6cbeb.mp3',
+  punch_heavy: '/assets/aistudio/universfield-punch-06-635893_fad4a29d.mp3',
+  punch_sharp: '/assets/aistudio/soraatwod-punch-416719_d90bb392.mp3',
 };
+
+const FIGHT_BGM_URL = '/assets/aistudio/dragon-studio-dance-with-demons-fight-music-316548_130c770d.mp3';
+export type MeleeSfxKind = 'light' | 'heavy' | 'elbow' | 'kick' | 'finisher' | 'blade';
 
 /**
  * Modular Shooter Audio Engine:
@@ -50,7 +56,29 @@ export class ShooterAudio {
   private sniperAlt = false;
   private rifleAlt = false;
   private shellTimer: number | null = null;
-  public muted = false;
+  private punchCursor = 0;
+  private bgmAudio: HTMLAudioElement | null = null;
+  private bgmVolume = 0.16; // Low, subtle fight music by default (user requested "بصوت ليسا عالي جدا")
+  private bgmWanted = false;
+  private bgmFadeTimer: number | null = null;
+  private _muted = false;
+
+  public get muted(): boolean {
+    return this._muted;
+  }
+
+  public set muted(val: boolean) {
+    this._muted = val;
+    if (this.bgmAudio) {
+      this.bgmAudio.muted = val;
+      if (val) {
+        this.bgmAudio.pause();
+      } else if (this.bgmWanted) {
+        this.bgmAudio.volume = this.bgmVolume;
+        void this.bgmAudio.play().catch(() => {});
+      }
+    }
+  }
 
   private slotKey(slot: AudioSlot, weaponId?: WeaponId): string {
     return weaponId ? `${weaponId}:${slot}` : `global:${slot}`;
@@ -389,6 +417,13 @@ export class ShooterAudio {
   }
 
   public playMelee() {
+    this.playSwingWhoosh(0.75);
+  }
+
+  /**
+   * Subtle air whoosh played on swing start / miss — NEVER fakes a punch hit impact!
+   */
+  public playSwingWhoosh(intensity = 0.8): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
@@ -396,19 +431,244 @@ export class ShooterAudio {
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(280, now);
-    filter.frequency.exponentialRampToValueAtTime(1250, now + 0.08);
-    filter.frequency.exponentialRampToValueAtTime(220, now + 0.22);
-    filter.Q.value = 2.0;
+    filter.frequency.setValueAtTime(260 + intensity * 120, now);
+    filter.frequency.exponentialRampToValueAtTime(1180 + intensity * 420, now + 0.08);
+    filter.frequency.exponentialRampToValueAtTime(210, now + 0.21);
+    filter.Q.value = 2.4;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.02, now);
-    gain.gain.linearRampToValueAtTime(0.28, now + 0.06);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    const peak = Math.min(0.24, 0.14 + intensity * 0.08);
+    gain.gain.setValueAtTime(0.015, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.055);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     src.start(now);
-    src.stop(now + 0.25);
+    src.stop(now + 0.23);
+  }
+
+  /**
+   * Plays a REAL uploaded punch/kick/elbow impact MP3 STRICTLY when a target hitbox connects!
+   * Rotates across the 3 uploaded punch files with subtle pitch variance so hits feel alive.
+   */
+  public playMeleeImpact(kind: MeleeSfxKind = 'light'): void {
+    this.ensureContext();
+    const pool = ['punch_sharp', 'punch_whoosh_hit', 'punch_heavy'] as const;
+    const jitter = (Math.random() - 0.5) * 0.11; // ±5.5% natural pitch variance
+
+    if (kind === 'heavy' || kind === 'finisher') {
+      const ok =
+        this.playAsset('punch_heavy', {
+          volume: kind === 'finisher' ? 0.94 : 0.86,
+          playbackRate: (kind === 'finisher' ? 0.91 : 0.96) + jitter * 0.7,
+          fadeOut: 0.12,
+        }) ||
+        this.playAsset('punch_whoosh_hit', { volume: 0.84, playbackRate: 0.92 + jitter * 0.7, fadeOut: 0.12 });
+      if (ok && kind === 'finisher') {
+        // Subtle secondary slap crack layered slightly after for finisher impact weight
+        this.playAsset('punch_sharp', { volume: 0.42, playbackRate: 0.88 + jitter, fadeOut: 0.1 });
+      }
+      if (ok) return;
+    } else if (kind === 'kick') {
+      const key = this.punchCursor % 2 === 0 ? 'punch_whoosh_hit' : 'punch_heavy';
+      this.punchCursor = (this.punchCursor + 1) % 6;
+      if (
+        this.playAsset(key, {
+          volume: 0.82,
+          playbackRate: 0.9 + jitter,
+          fadeOut: 0.12,
+        }) ||
+        this.playAsset('punch_sharp', { volume: 0.76, playbackRate: 0.92 + jitter, fadeOut: 0.1 })
+      ) {
+        return;
+      }
+    } else if (kind === 'elbow') {
+      const key = this.punchCursor % 2 === 0 ? 'punch_sharp' : 'punch_heavy';
+      this.punchCursor = (this.punchCursor + 1) % 6;
+      if (
+        this.playAsset(key, {
+          volume: 0.8,
+          playbackRate: 0.98 + jitter,
+          fadeOut: 0.1,
+        }) ||
+        this.playAsset('punch_whoosh_hit', { volume: 0.75, playbackRate: 1.0 + jitter, fadeOut: 0.1 })
+      ) {
+        return;
+      }
+    } else if (kind === 'blade') {
+      if (
+        this.playAsset('punch_sharp', { volume: 0.68, playbackRate: 1.2 + jitter, duration: 0.36, fadeOut: 0.1 })
+      ) {
+        return;
+      }
+    } else {
+      // Light punch rotates smoothly across all 3 uploaded punch MP3s
+      const key = pool[this.punchCursor % pool.length];
+      this.punchCursor = (this.punchCursor + 1) % pool.length;
+      const baseRate = key === 'punch_heavy' ? 1.08 : key === 'punch_sharp' ? 1.04 : 1.02;
+      if (
+        this.playAsset(key, {
+          volume: 0.72,
+          playbackRate: baseRate + jitter,
+          fadeOut: 0.09,
+        })
+      ) {
+        return;
+      }
+    }
+
+    // Minimal Web Audio thump fallback if MP3s are still decoding
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(kind === 'heavy' || kind === 'finisher' ? 135 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    gain.gain.setValueAtTime(kind === 'heavy' || kind === 'finisher' ? 0.32 : 0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playBlockImpact(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.09);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  public playDodgeWhoosh(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.exponentialRampToValueAtTime(980, now + 0.11);
+    bp.Q.value = 1.6;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.17);
+  }
+
+  // --- Low-Volume Streaming Fight Music (HTMLAudioElement avoids decoding 7.5MB MP3 into RAM) ---
+  private ensureBgmElement(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.bgmAudio) {
+      const el = new Audio(FIGHT_BGM_URL);
+      el.loop = true;
+      el.preload = 'metadata';
+      el.volume = this.bgmVolume;
+      el.muted = this._muted;
+      this.bgmAudio = el;
+    }
+    return this.bgmAudio;
+  }
+
+  public startFightMusic(): void {
+    this.bgmWanted = true;
+    const el = this.ensureBgmElement();
+    if (!el || this._muted || this.bgmVolume <= 0.005) return;
+    if (this.bgmFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+    el.muted = this._muted;
+    const targetVol = this.bgmVolume;
+    el.volume = Math.min(el.volume, 0.02);
+    void el
+      .play()
+      .then(() => {
+        if (typeof window === 'undefined' || !this.bgmAudio || !this.bgmWanted) return;
+        this.bgmFadeTimer = window.setInterval(() => {
+          if (!this.bgmAudio || !this.bgmWanted || this._muted) {
+            if (this.bgmFadeTimer !== null) {
+              window.clearInterval(this.bgmFadeTimer);
+              this.bgmFadeTimer = null;
+            }
+            return;
+          }
+          const next = Math.min(targetVol, this.bgmAudio.volume + 0.02);
+          this.bgmAudio.volume = next;
+          if (next >= targetVol - 0.002 && this.bgmFadeTimer !== null) {
+            window.clearInterval(this.bgmFadeTimer);
+            this.bgmFadeTimer = null;
+          }
+        }, 70);
+      })
+      .catch(() => {
+        // Browser autoplay guard; will kick in on next user touch gesture
+      });
+  }
+
+  public stopFightMusic(): void {
+    this.bgmWanted = false;
+    if (this.bgmFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+    const el = this.bgmAudio;
+    if (!el) return;
+    if (typeof window === 'undefined' || el.paused) {
+      el.pause();
+      return;
+    }
+    this.bgmFadeTimer = window.setInterval(() => {
+      if (!this.bgmAudio || this.bgmWanted) {
+        if (this.bgmFadeTimer !== null) {
+          window.clearInterval(this.bgmFadeTimer);
+          this.bgmFadeTimer = null;
+        }
+        return;
+      }
+      const next = Math.max(0, this.bgmAudio.volume - 0.025);
+      this.bgmAudio.volume = next;
+      if (next <= 0.005) {
+        this.bgmAudio.pause();
+        if (this.bgmFadeTimer !== null) {
+          window.clearInterval(this.bgmFadeTimer);
+          this.bgmFadeTimer = null;
+        }
+      }
+    }, 50);
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.bgmVolume = Math.max(0, Math.min(0.45, volume));
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = this.bgmVolume;
+      if (this.bgmVolume <= 0.005) {
+        this.bgmAudio.pause();
+      } else if (this.bgmWanted && !this._muted && this.bgmAudio.paused) {
+        void this.bgmAudio.play().catch(() => {});
+      }
+    }
+  }
+
+  public getMusicVolume(): number {
+    return this.bgmVolume;
   }
 
   public playHit(weaponId?: WeaponId) {
@@ -611,6 +871,16 @@ export class ShooterAudio {
   }
 
   public dispose() {
+    this.bgmWanted = false;
+    if (this.bgmFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.bgmFadeTimer);
+      this.bgmFadeTimer = null;
+    }
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio.src = '';
+      this.bgmAudio = null;
+    }
     if (this.shellTimer !== null && typeof window !== 'undefined') {
       window.clearTimeout(this.shellTimer);
       this.shellTimer = null;

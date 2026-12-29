@@ -23,6 +23,8 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [musicVolume, setMusicVolume] = useState(0.16);
+  const [touchSensitivity, setTouchSensitivity] = useState(1.0);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -336,6 +338,16 @@ export default function App() {
               hud={snapshot.playHud}
               weaponClass={snapshot.weaponClass}
               weaponId={snapshot.weaponId}
+              musicVolume={musicVolume}
+              onMusicVolumeChange={(v) => {
+                setMusicVolume(v);
+                managerRef.current?.setMusicVolume(v);
+              }}
+              touchSensitivity={touchSensitivity}
+              onTouchSensitivityChange={(s) => {
+                setTouchSensitivity(s);
+                managerRef.current?.setTouchSensitivity(s);
+              }}
               onSelectWeapon={(id) => managerRef.current?.selectWeapon(id)}
               onMove={(x, y) => managerRef.current?.setVirtualMove(x, y)}
               onSprint={(a) => managerRef.current?.setVirtualSprint(a)}
@@ -343,8 +355,10 @@ export default function App() {
               onCrawl={(a) => managerRef.current?.setVirtualCrawl(a)}
               onJump={() => managerRef.current?.triggerJump()}
               onDodge={() => managerRef.current?.triggerDodge()}
-              onBlock={(a) => managerRef.current?.setVirtualBlock(a)}
+              onDefensePress={() => managerRef.current?.triggerDefenseTap()}
+              onDefenseRelease={() => managerRef.current?.setVirtualBlock(false)}
               onAttack={() => managerRef.current?.triggerContextualAttack()}
+              onSpecial={() => managerRef.current?.triggerSpecialSequence()}
               onPowerChargeStart={() => managerRef.current?.startPowerCharge()}
               onPowerChargeRelease={() => managerRef.current?.releasePowerCharge()}
               onPowerChargeCancel={() => managerRef.current?.cancelPowerCharge()}
@@ -352,7 +366,6 @@ export default function App() {
               onAim={(a) => managerRef.current?.setVirtualAim(a)}
               onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
               onReload={() => managerRef.current?.triggerReload()}
-              onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
             />
           )}
         </>

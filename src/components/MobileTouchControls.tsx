@@ -4,18 +4,27 @@ import {
   Crosshair,
   Footprints,
   RefreshCw,
-  Repeat,
   Shield,
+  SlidersHorizontal,
+  Sparkles,
   Swords,
+  Volume2,
   Wind,
+  X,
   Zap,
 } from 'lucide-react';
 import { WEAPON_ORDER, WEAPON_SPECS, type PlayHudState, type WeaponClass, type WeaponId } from '../types';
+
+type ButtonScaleMode = 'sm' | 'md' | 'lg';
 
 interface MobileTouchControlsProps {
   hud: PlayHudState;
   weaponClass: WeaponClass;
   weaponId: WeaponId;
+  musicVolume: number;
+  onMusicVolumeChange: (v: number) => void;
+  touchSensitivity: number;
+  onTouchSensitivityChange: (s: number) => void;
   onSelectWeapon: (id: WeaponId) => void;
   onMove: (x: number, y: number) => void;
   onSprint: (active: boolean) => void;
@@ -23,8 +32,10 @@ interface MobileTouchControlsProps {
   onCrawl: (active: boolean) => void;
   onJump: () => void;
   onDodge: () => void;
-  onBlock: (active: boolean) => void;
+  onDefensePress: () => void;
+  onDefenseRelease: () => void;
   onAttack: () => void;
+  onSpecial: () => void;
   onPowerChargeStart: () => void;
   onPowerChargeRelease: () => void;
   onPowerChargeCancel: () => void;
@@ -32,13 +43,16 @@ interface MobileTouchControlsProps {
   onAim: (active: boolean) => void;
   onFireHold: (active: boolean) => void;
   onReload: () => void;
-  onSwitchWeapon: () => void;
 }
 
 export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   hud,
   weaponClass,
   weaponId,
+  musicVolume,
+  onMusicVolumeChange,
+  touchSensitivity,
+  onTouchSensitivityChange,
   onSelectWeapon,
   onMove,
   onSprint,
@@ -46,8 +60,10 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onCrawl,
   onJump,
   onDodge,
-  onBlock,
+  onDefensePress,
+  onDefenseRelease,
   onAttack,
+  onSpecial,
   onPowerChargeStart,
   onPowerChargeRelease,
   onPowerChargeCancel,
@@ -55,12 +71,17 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onAim,
   onFireHold,
   onReload,
-  onSwitchWeapon,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
+  const attackHoldTimerRef = useRef<number | null>(null);
+  const attackChargingRef = useRef(false);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [btnScale, setBtnScale] = useState<ButtonScaleMode>('md');
+
   const maxRadius = 42;
+  const scaleFactor = btnScale === 'sm' ? 0.88 : btnScale === 'lg' ? 1.12 : 1.0;
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -101,25 +122,62 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     onMove(0, 0);
   };
 
+  // Smart Attack button: short tap = combo attack (1/2/3/timed/air), hold >= 260ms = heavy charged strike!
+  const handleAttackDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    attackChargingRef.current = false;
+    if (attackHoldTimerRef.current !== null) {
+      window.clearTimeout(attackHoldTimerRef.current);
+    }
+    attackHoldTimerRef.current = window.setTimeout(() => {
+      attackHoldTimerRef.current = null;
+      attackChargingRef.current = true;
+      onPowerChargeStart();
+    }, 260);
+  };
+
+  const handleAttackUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (attackHoldTimerRef.current !== null) {
+      window.clearTimeout(attackHoldTimerRef.current);
+      attackHoldTimerRef.current = null;
+    }
+    if (attackChargingRef.current) {
+      attackChargingRef.current = false;
+      onPowerChargeRelease();
+    } else {
+      onAttack();
+    }
+  };
+
+  const handleAttackCancel = () => {
+    if (attackHoldTimerRef.current !== null) {
+      window.clearTimeout(attackHoldTimerRef.current);
+      attackHoldTimerRef.current = null;
+    }
+    if (attackChargingRef.current) {
+      attackChargingRef.current = false;
+      onPowerChargeCancel();
+    }
+  };
+
   const powerChargePct = Math.round((hud.powerCharge ?? 0) * 100);
-  const powerCooldownSec = hud.powerCooldown ?? 0;
-  const powerReady = powerCooldownSec <= 0.01;
   const isPowerCharging = hud.combatState === 'power_charge' || powerChargePct > 0;
   const btnBase =
-    'select-none touch-none flex flex-col items-center justify-center rounded-full border text-[10px] font-bold transition-transform active:scale-95 cursor-pointer shadow-lg';
+    'select-none touch-none flex flex-col items-center justify-center rounded-full border font-bold transition-transform active:scale-95 cursor-pointer shadow-lg';
 
   return (
     <div
       dir="ltr"
       className="fixed inset-x-0 bottom-14 sm:bottom-16 z-20 pointer-events-none flex items-end justify-between px-2.5 sm:px-6 pb-2"
     >
-      {/* LEFT CLUSTER: Analog Movement Joystick + Stance Toggles (Sprint, Crouch, Crawl) */}
+      {/* LEFT CLUSTER: Analog Movement Joystick + Compact Stance Toggles */}
       <div className="pointer-events-auto flex flex-col items-start gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => onSprint(!hud.isSprinting)}
-            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 ${
+            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 text-[9px] ${
               hud.isSprinting
                 ? 'bg-amber-500 border-amber-300 text-[#0c0f14]'
                 : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
@@ -127,12 +185,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             aria-label="جري سريع"
           >
             <Wind className="w-3.5 h-3.5" />
-            <span className="leading-none mt-0.5 text-[9px]">جري</span>
+            <span className="leading-none mt-0.5">جري</span>
           </button>
           <button
             type="button"
             onClick={() => onCrouch(!hud.isCrouching)}
-            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 ${
+            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 text-[9px] ${
               hud.isCrouching
                 ? 'bg-sky-500 border-sky-300 text-[#0c0f14]'
                 : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
@@ -140,19 +198,19 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             aria-label="انحناء"
           >
             <Footprints className="w-3.5 h-3.5" />
-            <span className="leading-none mt-0.5 text-[9px]">انحناء</span>
+            <span className="leading-none mt-0.5">انحناء</span>
           </button>
           <button
             type="button"
             onClick={() => onCrawl(!hud.isCrawling)}
-            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 ${
+            className={`${btnBase} w-10 h-10 sm:w-11 sm:h-11 text-[10px] ${
               hud.isCrawling
                 ? 'bg-emerald-500 border-emerald-300 text-[#0c0f14]'
                 : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
             }`}
             aria-label="زحف"
           >
-            <span className="leading-none text-[10px]">زحف</span>
+            <span className="leading-none">زحف</span>
           </button>
         </div>
 
@@ -163,7 +221,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           onPointerMove={handleStickMove}
           onPointerUp={handleStickUp}
           onPointerCancel={handleStickUp}
-          className="relative w-26 h-26 sm:w-32 sm:h-32 rounded-full bg-[rgba(14,18,26,0.8)] border-2 border-white/18 touch-none select-none flex items-center justify-center shadow-2xl"
+          className="relative w-26 h-26 sm:w-32 sm:h-32 rounded-full bg-[rgba(14,18,26,0.82)] border-2 border-white/18 touch-none select-none flex items-center justify-center shadow-2xl"
           aria-label="عصا التحكم بالحركة"
         >
           <div className="w-9 h-9 rounded-full border border-white/10" />
@@ -174,271 +232,351 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
         </div>
       </div>
 
-      {/* RIGHT CLUSTER: Context-Aware Full Combat Controls */}
-      <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 max-w-[66vw]">
-        {/* Compact 7-weapon + unarmed switcher strip */}
-        <div
-          dir="rtl"
-          className="flex items-center gap-1 overflow-x-auto max-w-full bg-[rgba(14,18,26,0.9)] border border-white/12 rounded-xl px-1.5 py-1 studio-scroll"
-        >
-          {WEAPON_ORDER.map((id) => {
-            const sp = WEAPON_SPECS[id];
-            const isActive = weaponId === id;
-            const onBack = hud.backWeaponId === id && !isActive;
-            return (
+      {/* RIGHT CLUSTER: Clean Weapon Strip + Settings Popover + 4 Main Melee Buttons (or Firearm Cluster) */}
+      <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2 max-w-[68vw] relative">
+        {/* Compact settings popover (joystick sensitivity, button scale, low-volume BGM slider) */}
+        {settingsOpen && (
+          <div
+            dir="rtl"
+            className="w-60 rounded-xl bg-[#0e121a] border border-white/15 p-3 shadow-2xl flex flex-col gap-2.5 text-[11px] text-slate-200"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+              <span className="font-bold text-amber-300">إعدادات التحكم والصوت</span>
               <button
-                key={id}
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectWeapon(id);
-                }}
-                className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors border ${
-                  isActive
-                    ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
-                    : onBack
-                      ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
-                      : 'bg-white/5 border-transparent text-slate-300 hover:bg-white/12'
-                }`}
+                onClick={() => setSettingsOpen(false)}
+                className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                aria-label="إغلاق"
               >
-                {sp.shortAr}
-                {onBack ? ' ⌂' : ''}
+                <X className="w-3.5 h-3.5" />
               </button>
-            );
-          })}
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span>حساسية عصا التحكم</span>
+                <span className="tabular-nums text-amber-300">{touchSensitivity.toFixed(1)}×</span>
+              </div>
+              <input
+                type="range"
+                min={0.6}
+                max={1.6}
+                step={0.1}
+                value={touchSensitivity}
+                onChange={(e) => onTouchSensitivityChange(Number(e.target.value))}
+                className="accent-amber-500 h-1.5 cursor-pointer"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-2">
+              <span>حجم الأزرار</span>
+              <div className="flex items-center gap-1">
+                {(['sm', 'md', 'lg'] as ButtonScaleMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setBtnScale(m)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border cursor-pointer ${
+                      btnScale === m
+                        ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                        : 'bg-white/5 border-white/10 text-slate-300'
+                    }`}
+                  >
+                    {m === 'sm' ? 'صغير' : m === 'md' ? 'متوسط' : 'كبير'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1">
+                  <Volume2 className="w-3 h-3 text-sky-300" />
+                  موسيقى القتال (هادئة)
+                </span>
+                <span className="tabular-nums text-sky-300">{Math.round(musicVolume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.4}
+                step={0.02}
+                value={musicVolume}
+                onChange={(e) => onMusicVolumeChange(Number(e.target.value))}
+                className="accent-sky-400 h-1.5 cursor-pointer"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Top row: compact weapon strip + tiny sensitivity/music button */}
+        <div className="flex items-center gap-1.5 max-w-full">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSettingsOpen((v) => !v);
+            }}
+            className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
+              settingsOpen
+                ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                : 'bg-[rgba(14,18,26,0.9)] border-white/12 text-slate-200 hover:bg-white/10'
+            }`}
+            aria-label="إعدادات الحساسية والموسيقى"
+            title="إعدادات التحكم والموسيقى"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          <div
+            dir="rtl"
+            className="flex items-center gap-1 overflow-x-auto max-w-full bg-[rgba(14,18,26,0.9)] border border-white/12 rounded-xl px-1.5 py-1 studio-scroll"
+          >
+            {WEAPON_ORDER.map((id) => {
+              const sp = WEAPON_SPECS[id];
+              const isActive = weaponId === id;
+              const onBack = hud.backWeaponId === id && !isActive;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectWeapon(id);
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors border ${
+                    isActive
+                      ? 'bg-amber-500 border-amber-200 text-[#0c0f14]'
+                      : onBack
+                        ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                        : 'bg-white/5 border-transparent text-slate-300 hover:bg-white/12'
+                  }`}
+                >
+                  {sp.shortAr}
+                  {onBack ? ' ⌂' : ''}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Top utility row: Switch Weapon, High/Low Block, Jump/Vault */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={onSwitchWeapon}
-            className={`${btnBase} px-2.5 h-9 sm:h-10 rounded-xl bg-[rgba(14,18,26,0.92)] border-amber-500/45 text-amber-300 flex-row gap-1`}
-            aria-label="تبديل السلاح"
-          >
-            <Repeat className="w-3.5 h-3.5" />
-            <span>{WEAPON_SPECS[weaponId].shortAr}</span>
-          </button>
-
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onBlock(true);
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              onBlock(false);
-            }}
-            onPointerLeave={() => onBlock(false)}
-            onPointerCancel={() => onBlock(false)}
-            className={`${btnBase} px-2.5 h-10 sm:h-11 rounded-xl ${
-              hud.isBlocking
-                ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                : hud.counterReady
-                  ? 'bg-sky-500/35 border-sky-300 text-sky-100'
-                  : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
-            }`}
-            aria-label="صد"
-          >
-            <Shield className="w-3.5 h-3.5" />
-            <span className="leading-none mt-0.5 text-[9px]">
-              {hud.blockLevel === 'low' ? 'صد منخفض' : hud.blockLevel === 'high' ? 'صد عالٍ' : 'صد'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onJump}
-            className={`${btnBase} w-11 h-11 ${
-              hud.nearObstacle
-                ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
-            }`}
-            aria-label={hud.nearObstacle ? 'قفز فوق الحاجز' : 'قفز'}
-          >
-            <ArrowUp className="w-4 h-4" />
-            <span className="leading-none mt-0.5 text-[9px]">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
-          </button>
-        </div>
-
-        {/* Active Combo Chain Tag (compact, only shown when chaining) */}
+        {/* Active Combo Chain Tag (shown strictly while chaining) */}
         {hud.comboChainName && hud.comboStep > 0 && weaponClass !== 'firearm' && (
           <div
             dir="rtl"
-            className="px-2.5 py-0.5 rounded-lg bg-[rgba(14,18,26,0.9)] border border-amber-400/40 text-[10px] font-bold text-amber-300 tabular-nums"
+            className="px-2.5 py-0.5 rounded-lg bg-[rgba(14,18,26,0.92)] border border-amber-400/40 text-[10px] font-bold text-amber-300 tabular-nums"
           >
             {hud.comboChainName} ×{hud.comboStep}
           </div>
         )}
 
-        {/* Main Context-Aware Action Cluster */}
-        <div className="flex items-end gap-2 sm:gap-2.5">
-          {weaponClass === 'firearm' ? (
-            <>
-              <button
-                type="button"
-                onClick={onDodge}
-                className={`${btnBase} w-11 h-11 ${
-                  hud.dodgeIFrame
+        {/* Main Action Cluster */}
+        {weaponClass === 'firearm' ? (
+          <div
+            className="flex items-end gap-2 sm:gap-2.5 origin-bottom-right"
+            style={{ transform: `scale(${scaleFactor})` }}
+          >
+            <button
+              type="button"
+              onClick={onJump}
+              className={`${btnBase} w-11 h-11 text-[9px] ${
+                hud.nearObstacle
+                  ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                  : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+              }`}
+              aria-label={hud.nearObstacle ? 'قفز فوق الحاجز' : 'قفز'}
+            >
+              <ArrowUp className="w-4 h-4" />
+              <span className="leading-none mt-0.5">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onDodge}
+              className={`${btnBase} w-11 h-11 text-[9px] ${
+                hud.dodgeIFrame
+                  ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                  : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+              }`}
+              aria-label="تفادي"
+            >
+              <Wind className="w-4 h-4" />
+              <span className="leading-none mt-0.5">تفادي</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onGunplay}
+              className={`${btnBase} w-11 h-11 text-[9px] bg-[rgba(14,18,26,0.9)] border-amber-400/40 text-amber-200`}
+              aria-label="مناورة إطلاق"
+            >
+              <Zap className="w-4 h-4" />
+              <span className="leading-none mt-0.5">مناورة</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onReload}
+              className={`${btnBase} w-12 h-12 text-[9px] ${
+                hud.reloading
+                  ? 'bg-amber-500/30 border-amber-400 text-amber-200'
+                  : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
+              }`}
+              aria-label="إعادة تعبئة"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span className="leading-none mt-0.5 tabular-nums">
+                {hud.reloading ? `${Math.round(hud.reloadProgress * 100)}%` : 'تعبئة'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onAim(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                onAim(false);
+              }}
+              onPointerLeave={() => onAim(false)}
+              onPointerCancel={() => onAim(false)}
+              className={`${btnBase} w-12 h-12 text-[9px] ${
+                hud.isAiming
+                  ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                  : 'bg-[rgba(14,18,26,0.9)] border-sky-400/40 text-sky-200'
+              }`}
+              aria-label="تصويب"
+            >
+              <Crosshair className="w-4 h-4" />
+              <span className="leading-none mt-0.5">تصويب</span>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onFireHold(true);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                onFireHold(false);
+              }}
+              onPointerLeave={() => onFireHold(false)}
+              onPointerCancel={() => onFireHold(false)}
+              className={`${btnBase} w-15 h-15 sm:w-16 sm:h-16 text-[11px] bg-amber-500 border-amber-200 text-[#0c0f14]`}
+              aria-label="إطلاق نار"
+            >
+              <Crosshair className="w-6 h-6" />
+              <span className="leading-none mt-0.5">نار</span>
+            </button>
+          </div>
+        ) : (
+          /* EXACTLY 4 Clean Main Buttons for Manual Melee Combat (Arc layout, zero clutter!) */
+          <div
+            className="grid grid-cols-2 gap-2.5 sm:gap-3 items-center justify-items-center origin-bottom-right"
+            style={{ transform: `scale(${scaleFactor})` }}
+          >
+            {/* 1. القفز (Jump / Side Jump / Vault when near obstacle) */}
+            <button
+              type="button"
+              onClick={onJump}
+              className={`${btnBase} w-14 h-14 sm:w-15 sm:h-15 text-[10px] ${
+                hud.nearObstacle
+                  ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
+                  : 'bg-[rgba(14,18,26,0.92)] border-white/20 text-slate-100'
+              }`}
+              aria-label={hud.nearObstacle ? 'قفز فوق الحاجز' : 'قفز'}
+            >
+              <ArrowUp className="w-5 h-5" />
+              <span className="leading-none mt-0.5">{hud.nearObstacle ? 'حاجز!' : 'قفز'}</span>
+            </button>
+
+            {/* 2. الحركة الخاصة (Special — varied Breakdance & Capoeira chains!) */}
+            <button
+              type="button"
+              onClick={onSpecial}
+              className={`${btnBase} w-14 h-14 sm:w-15 sm:h-15 text-[10px] bg-[rgba(14,18,26,0.92)] border-cyan-400/60 text-cyan-200`}
+              aria-label="حركة خاصة (بريك دانس وكابويرا)"
+            >
+              <Sparkles className="w-5 h-5" />
+              <span className="leading-none mt-0.5">خاصة</span>
+            </button>
+
+            {/* 3. الدفاع والتفادي (Defense/Dodge — tap/hold block, double-tap or directional dodge!) */}
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onDefensePress();
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                onDefenseRelease();
+              }}
+              onPointerLeave={() => onDefenseRelease()}
+              onPointerCancel={() => onDefenseRelease()}
+              className={`${btnBase} w-14 h-14 sm:w-15 sm:h-15 text-[9px] ${
+                hud.dodgeIFrame
+                  ? 'bg-sky-400 border-white text-[#0c0f14]'
+                  : hud.isBlocking
                     ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                    : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
-                }`}
-                aria-label="تفادي"
-              >
-                <Wind className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">تفادي</span>
-              </button>
+                    : hud.counterReady
+                      ? 'bg-sky-500/35 border-sky-300 text-sky-100'
+                      : 'bg-[rgba(14,18,26,0.92)] border-sky-400/45 text-sky-200'
+              }`}
+              aria-label="دفاع وتفادي (نقرتين أو مع اتجاه للتفادي)"
+            >
+              <Shield className="w-5 h-5" />
+              <span className="leading-none mt-0.5">
+                {hud.dodgeIFrame
+                  ? 'حصانة!'
+                  : hud.isBlocking
+                    ? hud.blockLevel === 'low'
+                      ? 'صد منخفض'
+                      : 'صد'
+                    : 'دفاع/تفادي'}
+              </span>
+            </button>
 
-              <button
-                type="button"
-                onClick={onGunplay}
-                className={`${btnBase} w-12 h-12 bg-[rgba(14,18,26,0.9)] border-amber-400/40 text-amber-200`}
-                aria-label="مناورة إطلاق"
-              >
-                <Zap className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">مناورة</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onReload}
-                className={`${btnBase} w-12 h-12 ${
-                  hud.reloading
-                    ? 'bg-amber-500/30 border-amber-400 text-amber-200'
-                    : 'bg-[rgba(14,18,26,0.9)] border-white/15 text-slate-200'
-                }`}
-                aria-label="إعادة تعبئة"
-              >
-                <RefreshCw className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px] tabular-nums">
-                  {hud.reloading ? `${Math.round(hud.reloadProgress * 100)}%` : 'تعبئة'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onAim(true);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onAim(false);
-                }}
-                onPointerLeave={() => onAim(false)}
-                onPointerCancel={() => onAim(false)}
-                className={`${btnBase} w-12 h-12 ${
-                  hud.isAiming
-                    ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                    : 'bg-[rgba(14,18,26,0.9)] border-sky-400/40 text-sky-200'
-                }`}
-                aria-label="تصويب"
-              >
-                <Crosshair className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">تصويب</span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onFireHold(true);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onFireHold(false);
-                }}
-                onPointerLeave={() => onFireHold(false)}
-                onPointerCancel={() => onFireHold(false)}
-                className={`${btnBase} w-15 h-15 sm:w-16 sm:h-16 bg-amber-500 border-amber-200 text-[#0c0f14]`}
-                aria-label="إطلاق نار"
-              >
-                <Crosshair className="w-6 h-6" />
-                <span className="leading-none mt-0.5 text-[11px]">نار</span>
-              </button>
-            </>
-          ) : (
-            /* Streamlined 3-Button Tekken Core: Dodge + Power (Hold to Charge) + Contextual Attack */
-            <>
-              <button
-                type="button"
-                onClick={onDodge}
-                className={`${btnBase} w-13 h-13 sm:w-14 sm:h-14 ${
-                  hud.dodgeIFrame
-                    ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
-                    : 'bg-[rgba(14,18,26,0.92)] border-sky-400/45 text-sky-200'
-                }`}
-                aria-label="تفادي اتجاهي"
-              >
-                <Wind className="w-4 h-4" />
-                <span className="leading-none mt-0.5 text-[9px]">
-                  {hud.dodgeIFrame ? 'حصانة!' : 'تفادي'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onPowerChargeStart();
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onPowerChargeRelease();
-                }}
-                onPointerLeave={() => onPowerChargeCancel()}
-                onPointerCancel={() => onPowerChargeCancel()}
-                disabled={!powerReady && !isPowerCharging}
-                className={`${btnBase} relative overflow-hidden w-14 h-14 sm:w-15 sm:h-15 ${
-                  isPowerCharging
-                    ? 'bg-rose-500 border-amber-200 text-white scale-105'
-                    : powerReady
-                      ? 'bg-[rgba(14,18,26,0.92)] border-rose-400/60 text-rose-200'
-                      : 'bg-[rgba(14,18,26,0.65)] border-white/10 text-slate-400 opacity-75'
-                }`}
-                aria-label="ضربة قوية (اضغط مطولاً للشحن)"
-              >
-                {isPowerCharging && (
-                  <div
-                    className="absolute inset-x-0 bottom-0 bg-amber-400/45 pointer-events-none"
-                    style={{ height: `${powerChargePct}%` }}
-                  />
-                )}
-                <Zap className="w-4 h-4 relative z-10" />
-                <span className="leading-none mt-0.5 text-[9px] relative z-10 tabular-nums">
-                  {isPowerCharging
-                    ? `${powerChargePct}%`
-                    : powerReady
-                      ? 'قوية'
-                      : `${powerCooldownSec.toFixed(1)}ث`}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onAttack}
-                className={`${btnBase} w-16 h-16 sm:w-18 sm:h-18 ${
-                  hud.counterReady
+            {/* 4. الضرب (Primary Attack — tap 1/2/3/timed combo, hold for charged heavy strike, air attack!) */}
+            <button
+              type="button"
+              onPointerDown={handleAttackDown}
+              onPointerUp={handleAttackUp}
+              onPointerLeave={handleAttackCancel}
+              onPointerCancel={handleAttackCancel}
+              className={`${btnBase} relative overflow-hidden w-17 h-17 sm:w-20 sm:h-20 text-[11px] ${
+                isPowerCharging
+                  ? 'bg-rose-500 border-amber-200 text-white scale-105'
+                  : hud.counterReady
                     ? 'bg-sky-400 border-white text-[#0c0f14]'
                     : 'bg-amber-500 border-amber-200 text-[#0c0f14]'
-                }`}
-                aria-label="هجوم كومبو سياقي"
-              >
-                <Swords className="w-6 h-6" />
-                <span className="leading-none mt-0.5 text-[11px] tabular-nums">
-                  {hud.counterReady
+              }`}
+              aria-label="ضرب (نقرة كومبو، مطول ضربة ثقيلة، في الهواء ضربة هوائية)"
+            >
+              {isPowerCharging && (
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-amber-300/45 pointer-events-none"
+                  style={{ height: `${powerChargePct}%` }}
+                />
+              )}
+              <Swords className="w-6 h-6 relative z-10" />
+              <span className="leading-none mt-0.5 relative z-10 tabular-nums">
+                {isPowerCharging
+                  ? `${powerChargePct}%`
+                  : hud.counterReady
                     ? 'مضاد!'
                     : hud.comboStep > 0
-                      ? `هجوم ×${hud.comboStep}`
+                      ? `ضرب ×${hud.comboStep}`
                       : weaponClass === 'melee'
                         ? 'خنجر'
-                        : 'هجوم'}
-                </span>
-              </button>
-            </>
-          )}
-        </div>
+                        : 'ضرب'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

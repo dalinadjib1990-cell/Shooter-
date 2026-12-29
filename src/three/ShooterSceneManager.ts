@@ -32,7 +32,7 @@ import {
   solveLeftHandIK,
   type ArmBonesForIK,
 } from './weaponGripAndIK';
-import { ShooterAudio } from './audio';
+import { ShooterAudio, type MeleeSfxKind } from './audio';
 import {
   resetRigToRestPose,
   retargetAnimationClip,
@@ -268,9 +268,15 @@ export class ShooterSceneManager {
   private isDeadState = false;
   private readonly combat = new DesertWarriorCombatController();
   private powerChargeHeld = false;
+  private lastDefenseTapAt = 0;
+  private touchSensitivity = 1.0;
   private activeStrike: {
     id: string;
+    sfxKind: MeleeSfxKind;
     damage: number;
+    whooshFrac: number;
+    whooshFired: boolean;
+    impactSoundFired: boolean;
     hitStart: number;
     hitEnd: number;
     range: number;
@@ -766,6 +772,7 @@ export class ShooterSceneManager {
 
       this.scene.add(this.charWrapper);
       this.mixer = new THREE.AnimationMixer(this.charModel);
+      this.attachMixerFinishedListener(this.mixer);
 
       // Register procedural fallbacks for missing uploaded FBX clips (Idle, Sprint, Crawl, Reload)
       const fallbacks = createDesertWarriorProceduralFallbacks(loaded.rig, this.restHipsPosition);
@@ -858,6 +865,7 @@ export class ShooterSceneManager {
         });
       }
 
+      this.syncAllRealClipDurationsToCombat();
       this.rebuildSkeletonHelper();
       this.applyWireframe(this.showWireframe);
       this.applyFacingAndGround();
@@ -930,6 +938,8 @@ export class ShooterSceneManager {
       rec.rawSourceClip = clip;
       rec.item.loaded = true;
       rec.item.matchedBones = clip.tracks.length;
+      rec.item.duration = Number(clip.duration.toFixed(2));
+      this.combat.syncClipDurations({ [rec.item.id]: clip.duration });
       return clip;
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل الحركة.';
@@ -1023,6 +1033,7 @@ export class ShooterSceneManager {
       this.muzzlePoint = loaded.muzzlePoint;
       this.scene.add(this.charWrapper);
       this.mixer = new THREE.AnimationMixer(this.charModel);
+      this.attachMixerFinishedListener(this.mixer);
 
       // If not auto-rigged with a weapon tip, try attaching VFX muzzle anchor to RightHand
       if (!this.muzzlePoint) {
@@ -1360,6 +1371,48 @@ export class ShooterSceneManager {
     return true;
   }
 
+  /**
+   * Ensures every non-looping one-shot combat/dodge/jump/vault clip finishes its final frame
+   * cleanly and blends smoothly back into lowered-arm closed-hand idle (or armed rifle stance).
+   */
+  private attachMixerFinishedListener(mixer: THREE.AnimationMixer): void {
+    mixer.addEventListener('finished', (e) => {
+      if (this.disposed || this.mode !== 'play' || this.isDeadState) return;
+      if (e.action !== this.currentAction) return;
+      if (this.activeStrike || this.combat.activeMove || this.combat.hasSpecialQueue) return;
+      if (this.virtualBlock || this.combat.isPowerCharging || this.reloadTimer > 0) return;
+      if (!this.playerGrounded) return;
+
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      if (horizSpeed > 0.45) return;
+
+      this.actionLockTimer = 0;
+      if (this.activePreset === 'desert_warrior') {
+        if (this.weaponClass === 'firearm') {
+          this.playClipById('walk_rifle', 0.16, false, 0.05);
+          this.playHud.activeAction = 'حمل السلاح';
+          this.playHud.stateName = 'armed_idle';
+        } else {
+          this.playClipById('proc_idle', 0.16, false, 1.0);
+          this.playHud.activeAction = 'وقوف';
+          this.playHud.stateName = 'idle';
+        }
+      }
+    });
+  }
+
+  private syncAllRealClipDurationsToCombat(): void {
+    const map: Record<string, number> = {};
+    this.clipRecords.forEach((rec) => {
+      if (rec.activeClip && rec.activeClip.duration > 0.15) {
+        map[rec.item.id] = rec.activeClip.duration;
+      } else if (rec.manifestEntry?.duration && rec.manifestEntry.duration > 0.15) {
+        map[rec.item.id] = rec.manifestEntry.duration;
+      }
+    });
+    this.combat.syncClipDurations(map);
+  }
+
   private playClipById(clipId: string, fade = 0.08, loopOnce = true, timeScale = 1.0): boolean {
     const rec = this.clipRecords.find((r) => r.item.id === clipId);
     if (!rec) return false;
@@ -1609,8 +1662,11 @@ export class ShooterSceneManager {
       if (this.activePreset !== 'desert_warrior') {
         void this.loadDesertWarriorPack();
       } else {
+        this.syncAllRealClipDurationsToCombat();
         this.playSlotAction('idle', 0.1);
       }
+      // Subtle low-volume fight music in Play mode (user requested low volume)
+      this.audio.startFightMusic();
     } else {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;
@@ -1625,9 +1681,18 @@ export class ShooterSceneManager {
         this.charWrapper.rotation.set(0, 0, 0);
       }
       this.contactShadow.position.set(0, 0.004, 0);
+      this.audio.stopFightMusic();
       this.setCameraPreset('iso');
     }
     this.emitState();
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.audio.setMusicVolume(volume);
+  }
+
+  public getMusicVolume(): number {
+    return this.audio.getMusicVolume();
   }
 
   public resetTargets(): void {
@@ -1847,9 +1912,15 @@ export class ShooterSceneManager {
     this.emitState();
   }
 
+  public setTouchSensitivity(sens: number): void {
+    this.touchSensitivity = THREE.MathUtils.clamp(sens, 0.5, 1.8);
+  }
+
   public setVirtualMove(x: number, y: number): void {
-    this.virtualMoveX = THREE.MathUtils.clamp(x, -1, 1);
-    this.virtualMoveY = THREE.MathUtils.clamp(y, -1, 1);
+    const sx = x * this.touchSensitivity;
+    const sy = y * this.touchSensitivity;
+    this.virtualMoveX = THREE.MathUtils.clamp(sx, -1, 1);
+    this.virtualMoveY = THREE.MathUtils.clamp(sy, -1, 1);
   }
 
   public setVirtualSprint(active: boolean): void {
@@ -1950,7 +2021,7 @@ export class ShooterSceneManager {
     this.startCombatStrike(
       move.clipId,
       move.labelAr,
-      move.isPower ? 'power_attack' : move.isCounter ? 'counter_attack' : move.chainId,
+      move.isAirAttack ? 'air_attack' : move.isPower ? 'power_attack' : move.isCounter ? 'counter_attack' : move.chainId,
       move.damage,
       move.hitStartFrac,
       move.hitEndFrac,
@@ -1960,17 +2031,17 @@ export class ShooterSceneManager {
       move.arcDot,
       move.knockback,
       move.staggerSec,
+      move.sfxKind,
+      move.whooshFrac,
     );
   }
 
   /**
-   * Unified Contextual Attack (Tekken / Eddy Gordo 1-button core):
-   * - Tap neutral: flowing combo (Punches -> Elbows -> Capoeira -> Breakdance!)
-   * - Forward + Attack: Elbow & lunging Kick
-   * - Back + Attack: Spinning Back Attack
-   * - Left/Right + Attack: Capoeira / Breakdance flow
-   * - Right after Dodge or Block: Counter Attack!
-   * - Buffered via ComboQueue when pressed during active swing!
+   * Unified Contextual Attack (Tekken / Eddy Gordo core):
+   * - While airborne: launches dedicated Jump Attack (air_attack / flying_kick)!
+   * - Tap 1/2/3/timed: punches -> elbows -> capoeira -> breakdance finisher
+   * - Forward/Back/Side + Attack: directional martial arts flow
+   * - After Dodge/Block: instant Counter Attack!
    */
   public triggerContextualAttack(): void {
     if (this.isDeadState || this.virtualCrawl) return;
@@ -1980,13 +2051,19 @@ export class ShooterSceneManager {
     const dir = this.getCurrentStickDirection();
     const wClass = this.weaponClass;
 
-    // Buffer seamlessly if current move hasn't entered cancel window yet
+    // Airborne Jump Attack!
+    if (!this.playerGrounded && wClass !== 'firearm') {
+      if (this.combat.activeMove?.isAirAttack) return;
+      this.executeCombatMove(COMBAT_MOVES.air_attack, dir);
+      return;
+    }
+
+    // Buffer seamlessly if current move hasn't entered safe cancel window yet
     if (this.combat.activeMove && !this.combat.canCancelIntoNext) {
       this.combat.queueAttack(dir, wClass);
       return;
     }
 
-    // Consume legacy block counter window too
     if (this.counterWindowTimer > 0) {
       this.counterWindowTimer = 0;
       this.combat.counterWindowTimer = 0.2;
@@ -1994,6 +2071,40 @@ export class ShooterSceneManager {
 
     const move = this.combat.resolveNextAttack(dir, wClass, this.getNearestTargetDistance());
     this.executeCombatMove(move, dir);
+  }
+
+  /**
+   * Special button: cycles 3 diverse Breakdance + Capoeira multi-move sequences
+   * so pressing Special delivers fluid varied choreography instead of repeating one clip.
+   */
+  public triggerSpecialSequence(): void {
+    if (this.isDeadState || this.virtualCrawl) return;
+    this.tripleKickQueue = [];
+    this.playHud.tripleKickActive = false;
+    const move = this.combat.startNextSpecialSequence();
+    if (move) {
+      this.vfx.spawnShockwave(this.playerPos, 0x38bdf8, 3.2);
+      this.executeCombatMove(move, this.getCurrentStickDirection());
+    }
+  }
+
+  /**
+   * Smart Defense / Dodge single-button tap:
+   * - Double-tap within 290ms OR holding a movement direction -> quick directional Dodge (+ i-frames & Counter window)
+   * - Single neutral press/hold -> Block (high or low when crouching)
+   */
+  public triggerDefenseTap(): void {
+    if (this.isDeadState || this.virtualCrawl) return;
+    const now = performance.now();
+    const dir = this.getCurrentStickDirection();
+    const isDoubleTap = now - this.lastDefenseTapAt <= 290;
+    this.lastDefenseTapAt = now;
+    if (isDoubleTap || dir !== 'neutral') {
+      this.setVirtualBlock(false);
+      this.triggerDodge();
+    } else {
+      this.setVirtualBlock(true);
+    }
   }
 
   public startPowerCharge(): void {
@@ -2045,6 +2156,7 @@ export class ShooterSceneManager {
       this.playHud.health = Math.max(0, this.playHud.health - reduced);
       this.combat.counterWindowTimer = 0.92;
       this.counterWindowTimer = 0.92;
+      this.audio.playBlockImpact();
       this.playHud.activeAction = this.combat.blockLevel === 'low' ? 'صد منخفض!' : 'صد عالٍ!';
       this.syncCombatHud();
       this.emitState();
@@ -2149,9 +2261,16 @@ export class ShooterSceneManager {
   public triggerDodge(): void {
     if (this.isDeadState || this.combat.state === 'dodge' || this.virtualCrawl) return;
     const dir = this.getCurrentStickDirection();
-    this.combat.beginDodge(dir);
-    this.counterWindowTimer = 0.92;
-    this.actionLockTimer = 0.44;
+    const dodgeClip = this.virtualCrouch
+      ? 'walk_crouch_right'
+      : dir === 'back'
+        ? 'change_dir'
+        : 'dodging';
+    const rec = this.clipRecords.find((r) => r.item.id === dodgeClip);
+    const realDur = rec?.activeClip?.duration ?? rec?.manifestEntry?.duration ?? 1.633;
+    this.combat.beginDodge(dir, realDur);
+    this.counterWindowTimer = 0.95;
+    this.actionLockTimer = this.combat.dodgeDuration;
     this.playHud.stateName = 'dodge';
     this.playHud.activeAction =
       dir === 'left'
@@ -2163,7 +2282,7 @@ export class ShooterSceneManager {
             : this.virtualCrouch
               ? 'تفادي منخفض'
               : 'مراوغة دوّارة';
-    this.audio.playJump();
+    this.audio.playDodgeWhoosh();
 
     // Directional evasion burst relative to camera orbit
     _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)).normalize();
@@ -2183,12 +2302,7 @@ export class ShooterSceneManager {
     this.playerVel.x = dx * 9.0;
     this.playerVel.z = dz * 9.0;
 
-    const dodgeClip = this.virtualCrouch
-      ? 'walk_crouch_right'
-      : dir === 'back'
-        ? 'change_dir'
-        : 'dodging';
-    this.playClipById(dodgeClip, 0.08, true, 1.5);
+    this.playClipById(dodgeClip, 0.08, true, 1.55);
     this.syncCombatHud();
     this.emitState();
   }
@@ -2206,14 +2320,22 @@ export class ShooterSceneManager {
     arcDot = -0.15,
     knockback = 2.8,
     staggerSec = 0.34,
+    sfxKind: MeleeSfxKind = 'light',
+    whooshFrac = 0.16,
   ): void {
-    this.audio.playMelee();
-    this.camShake = Math.max(this.camShake, 0.12 + damage * 0.002);
+    // CRITICAL: Do NOT play punch/hit impact audio on button press!
+    // Whoosh fires at `whooshFrac` and REAL punch impact MP3 fires ONLY on actual target collision!
+    const rec = this.clipRecords.find((r) => r.item.id === clipId);
+    const realClipDur = rec?.activeClip?.duration ?? rec?.manifestEntry?.duration ?? duration;
+    const effDur = Math.max(0.22, realClipDur / Math.max(0.25, timeScale));
+
+    this.camShake = Math.max(this.camShake, 0.08 + damage * 0.0016);
     this.playHud.activeAction = labelAr;
     this.playHud.stateName = stateName;
-    this.actionLockTimer = Math.max(0.28, (duration / timeScale) * 0.72);
-    this.meleeCooldown = Math.max(0.18, (duration / timeScale) * 0.36);
-    this.comboWindowTimer = 1.35;
+    // Allow full animation completion (no premature mid-clip cut!)
+    this.actionLockTimer = effDur;
+    this.meleeCooldown = Math.max(0.16, effDur * 0.35);
+    this.comboWindowTimer = Math.max(1.35, effDur + 0.55);
 
     if (this.charWrapper) {
       _vecA.copy(this.charWrapper.position);
@@ -2230,10 +2352,14 @@ export class ShooterSceneManager {
       this.playSlotAction('melee', 0.08, true);
     }
 
-    // Active hitbox window synced to clip normalized time with arc-dot + single-hit dedup
+    // Active hitbox & separated audio event tracking synced strictly to real clip duration
     this.activeStrike = {
       id: `${clipId}_${Date.now()}`,
+      sfxKind,
       damage,
+      whooshFrac,
+      whooshFired: false,
+      impactSoundFired: false,
       hitStart,
       hitEnd,
       range,
@@ -2241,7 +2367,7 @@ export class ShooterSceneManager {
       knockback,
       staggerSec,
       hitIds: new Set<number>(),
-      duration: duration / timeScale,
+      duration: effDur,
       elapsed: 0,
     };
     this.syncCombatHud();
@@ -2604,6 +2730,7 @@ export class ShooterSceneManager {
     hitPoint: THREE.Vector3,
     knockback = 0,
     staggerSec = 0,
+    skipGenericHitSfx = false,
   ): void {
     target.health -= amount;
     target.hitFlash = 0.16;
@@ -2642,7 +2769,9 @@ export class ShooterSceneManager {
       }
     } else {
       this.playHud.score += 20;
-      this.audio.playHit();
+      if (!skipGenericHitSfx) {
+        this.audio.playHit();
+      }
     }
   }
 
@@ -2726,9 +2855,11 @@ export class ShooterSceneManager {
 
     if (this.sharpTurnCooldown > 0) this.sharpTurnCooldown -= dt;
 
-    // Unified combat controller update (ComboQueue flush, dodge i-frames, power charge & anti-spam cooldown)
+    // Unified combat controller update (Special chains, ComboQueue flush, dodge i-frames, power charge)
     const combatTick = this.combat.update(dt);
-    if (combatTick.readyQueuedDir !== null && !this.isDeadState && !this.virtualCrawl) {
+    if (combatTick.nextSpecialMove && !this.isDeadState && !this.virtualCrawl) {
+      this.executeCombatMove(combatTick.nextSpecialMove, this.getCurrentStickDirection());
+    } else if (combatTick.readyQueuedDir !== null && !this.isDeadState && !this.virtualCrawl) {
       const nextMove = this.combat.resolveNextAttack(
         combatTick.readyQueuedDir,
         combatTick.readyQueuedWeapon,
@@ -2773,10 +2904,18 @@ export class ShooterSceneManager {
       this.triggerShoot();
     }
 
-    // Active hitbox swing window check: range + arc-dot + single-hit dedup + knockback/stagger
+    // Active hitbox swing window check: strictly separates swing whoosh vs REAL collision impact SFX!
     if (this.activeStrike) {
       this.activeStrike.elapsed += dt;
       const norm = this.activeStrike.elapsed / Math.max(0.01, this.activeStrike.duration);
+
+      // 1. Soft air whoosh fires ONCE at move's swing frame (never fakes a punch hit!)
+      if (!this.activeStrike.whooshFired && norm >= this.activeStrike.whooshFrac) {
+        this.activeStrike.whooshFired = true;
+        this.audio.playSwingWhoosh(this.activeStrike.sfxKind === 'finisher' || this.activeStrike.sfxKind === 'heavy' ? 1.0 : 0.72);
+      }
+
+      // 2. Real collision hitbox check + deduped impact sound
       if (norm >= this.activeStrike.hitStart && norm <= this.activeStrike.hitEnd) {
         const fx = Math.sin(this.playerYaw);
         const fz = Math.cos(this.playerYaw);
@@ -2790,6 +2929,11 @@ export class ShooterSceneManager {
             const dot = dist > 0.05 ? (dx * fx + dz * fz) / dist : 1.0;
             if (dot >= this.activeStrike.arcDot) {
               this.activeStrike.hitIds.add(i);
+              if (!this.activeStrike.impactSoundFired) {
+                this.activeStrike.impactSoundFired = true;
+                this.audio.playMeleeImpact(this.activeStrike.sfxKind);
+                this.camShake = Math.max(this.camShake, 0.14 + this.activeStrike.damage * 0.0022);
+              }
               _vecB.copy(target.group.position);
               _vecB.y += 1.4;
               const droneHits = Math.max(1, Math.round(this.activeStrike.damage / 18));
@@ -2800,6 +2944,7 @@ export class ShooterSceneManager {
                 _vecB,
                 this.activeStrike.knockback,
                 this.activeStrike.staggerSec,
+                true,
               );
             }
           }
@@ -3249,7 +3394,7 @@ export class ShooterSceneManager {
       } else if (e.code === 'KeyF') {
         this.triggerShoot();
       } else if (e.code === 'KeyE') {
-        this.triggerCombo();
+        this.triggerSpecialSequence();
       } else if (e.code === 'KeyH') {
         this.triggerContextualAttack();
       } else if (e.code === 'KeyP' && !e.repeat) {
