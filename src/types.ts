@@ -364,6 +364,9 @@ export interface PlayHudState {
   enemyLoading?: boolean;
   gamepadConnected?: boolean;
   gamepadName?: string;
+  activeWorldId?: string;
+  worldLoading?: boolean;
+  lastHitHeadshot?: boolean;
 }
 
 export interface PoseReport {

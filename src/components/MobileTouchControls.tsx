@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   FlaskConical,
   Gamepad2,
+  Globe2,
   SlidersHorizontal,
   Volume2,
   X,
@@ -45,6 +46,7 @@ interface MobileTouchControlsProps {
   onReload: () => void;
   onSwitchWeapon: () => void;
   onToggleCombatMode: () => void;
+  onOpenWorlds: () => void;
   // Enemy test mode
   onSpawnEnemy: (type: EnemyArchetypeId, role: EnemyCombatRole, count: number) => void;
   onResetSquad: () => void;
@@ -79,11 +81,12 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onPowerChargeRelease,
   onPowerChargeCancel,
   onGunplay,
-0  onAim,
+  onAim,
   onFireHold,
   onReload,
   onSwitchWeapon,
   onToggleCombatMode,
+  onOpenWorlds,
   onSpawnEnemy,
   onResetSquad,
   onDamageEnemy,
@@ -265,6 +268,21 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           <span className="opacity-75 mr-1">⇄</span>
         </button>
 
+        {/* Real 3D World Selector Button */}
+        <button
+          type="button"
+          onClick={() => {
+            setTestOpen(false);
+            setSettingsOpen(false);
+            onOpenWorlds();
+          }}
+          className="px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer flex items-center gap-1 bg-[rgba(14,18,26,0.9)] border-amber-400/45 text-amber-200 hover:bg-amber-500/20"
+          aria-label="اختيار العالم"
+        >
+          <Globe2 className="w-3.5 h-3.5" />
+          <span>عوالم</span>
+        </button>
+
         {/* Enemy Test Mode Toggle */}
         <button
           type="button"
@@ -343,7 +361,8 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                     : 'bg-white/5 border-white/10 text-slate-200'
                 }`}
               >
-                {ENEMY_ARCHETYPES[id].ar}
+                <div className="truncate">{ENEMY_ARCHETYPES[id].ar}</div>
+                <div className="text-[8px] opacity-75">{ENEMY_ARCHETYPES[id].roleLabelAr}</div>
               </button>
             ))}
           </div>

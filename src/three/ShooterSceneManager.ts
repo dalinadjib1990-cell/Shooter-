@@ -35,6 +35,7 @@ import {
 import { ShooterAudio, type MeleeSfxKind } from './audio';
 import { EnemyManager, type EnemyArchetypeId, type EnemyCombatRole } from './enemySystem';
 import { GamepadController, type GamepadAction, type GamepadBindings } from './gamepadController';
+import { WORLD_CATALOG, WorldManager, type WorldId } from './worldManager';
 import {
   resetRigToRestPose,
   retargetAnimationClip,
@@ -132,6 +133,12 @@ export class ShooterSceneManager {
   // Groups
   private readonly studioGroup = new THREE.Group();
   private readonly arenaGroup = new THREE.Group();
+  private readonly customWorldGroup = new THREE.Group();
+  private readonly worldManager = new WorldManager();
+  private activeWorldId: WorldId = 'training_arena';
+  private worldColliders: THREE.Box3[] = [];
+  private worldSpawnPoints: THREE.Vector3[] = [];
+  private activeArenaRadius = 19.2;
   private readonly turntableDisc: THREE.Mesh;
   private readonly contactShadow: THREE.Mesh;
   private readonly targets: TargetDrone[] = [];
@@ -340,6 +347,9 @@ export class ShooterSceneManager {
     enemyLoading: false,
     gamepadConnected: false,
     gamepadName: '',
+    activeWorldId: 'training_arena',
+    worldLoading: false,
+    lastHitHeadshot: false,
   };
 
   private createInitialMagAmmo(): Record<WeaponId, number> {
@@ -553,7 +563,9 @@ export class ShooterSceneManager {
     // Build Shooter 3D Tactical Arena (visible in Play mode)
     this.buildArena();
     this.arenaGroup.visible = false;
+    this.customWorldGroup.visible = false;
     this.scene.add(this.arenaGroup);
+    this.scene.add(this.customWorldGroup);
 
     // Add VFX system
     this.scene.add(this.vfx.group);
@@ -1685,12 +1697,15 @@ export class ShooterSceneManager {
 
     if (mode === 'play') {
       this.studioGroup.visible = false;
-      this.arenaGroup.visible = true;
+      this.arenaGroup.visible = this.activeWorldId === 'training_arena';
+      this.customWorldGroup.visible = this.activeWorldId !== 'training_arena';
+      const wSpec = WORLD_CATALOG[this.activeWorldId];
+      this.activeArenaRadius = wSpec.arenaRadius;
       this.controls.enabled = false;
       this.controls.autoRotate = false;
-      this.playerPos.set(0, 0, 0);
+      this.playerPos.set(wSpec.playerSpawn.x, 0, wSpec.playerSpawn.z);
       this.playerVel.set(0, 0, 0);
-      this.playerYaw = 0;
+      this.playerYaw = wSpec.playerSpawn.yaw;
       this.playerGrounded = true;
       this.camOrbitYaw = Math.PI;
       this.camOrbitPitch = 0.24;
@@ -1702,10 +1717,11 @@ export class ShooterSceneManager {
       this.playHud.score = 0;
       this.playHud.reloading = false;
       this.playHud.reloadProgress = 0;
-      this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.018);
+      this.scene.fog = new THREE.FogExp2(wSpec.fogColor, wSpec.fogDensity);
+      this.scene.background = new THREE.Color(wSpec.skyColor);
       if (this.charWrapper) {
-        this.charWrapper.position.set(0, 0, 0);
-        this.charWrapper.rotation.set(0, 0, 0);
+        this.charWrapper.position.set(wSpec.playerSpawn.x, 0, wSpec.playerSpawn.z);
+        this.charWrapper.rotation.set(0, wSpec.playerSpawn.yaw, 0);
       }
       // Play Mode always uses Desert Warrior with his real Mixamo animations!
       if (this.activePreset !== 'desert_warrior') {
@@ -1721,11 +1737,14 @@ export class ShooterSceneManager {
         void this.spawnDefaultEnemySquad();
       }
       this.playHud.combatMode = this.combatMode;
+      this.playHud.activeWorldId = this.activeWorldId;
       this.playHud.enemiesAlive = this.enemyManager.aliveCount;
       this.playHud.enemiesTotal = this.enemyManager.enemies.length;
     } else {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;
+      this.customWorldGroup.visible = false;
+      this.scene.background = new THREE.Color(0x0c0f14);
       this.controls.enabled = true;
       this.controls.autoRotate = !this.isSoftwareGl && this.autoRotate;
       this.camera.fov = 52;
@@ -1797,11 +1816,70 @@ export class ShooterSceneManager {
     this.emitState();
   }
 
+  private getActiveColliders(): THREE.Box3[] {
+    return this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
+  }
+
+  public getActiveWorldId(): WorldId {
+    return this.activeWorldId;
+  }
+
+  public async loadWorld(id: WorldId): Promise<void> {
+    const spec = WORLD_CATALOG[id];
+    this.playHud.worldLoading = true;
+    this.loadingLabel = `جارٍ تحميل عالم: ${spec.nameAr}...`;
+    this.lastError = null;
+    this.emitState();
+
+    try {
+      const result = await this.worldManager.loadWorld(id, this.customWorldGroup, this.maxAnisotropy);
+      this.activeWorldId = id;
+      this.worldColliders = result.colliders;
+      this.worldSpawnPoints = result.spawnPoints;
+      this.activeArenaRadius = spec.arenaRadius;
+      this.playHud.activeWorldId = id;
+
+      if (this.mode === 'play') {
+        this.arenaGroup.visible = id === 'training_arena';
+        this.customWorldGroup.visible = id !== 'training_arena';
+        this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
+        this.scene.background = new THREE.Color(spec.skyColor);
+      }
+
+      // Safe ground spawn clear of colliders
+      this.playerPos.set(spec.playerSpawn.x, 0, spec.playerSpawn.z);
+      this.playerVel.set(0, 0, 0);
+      this.playerYaw = spec.playerSpawn.yaw;
+      this.playerGrounded = true;
+      this.actionLockTimer = 0;
+      this.virtualBlock = false;
+      this.playHud.isBlocking = false;
+      if (this.charWrapper) {
+        this.charWrapper.position.copy(this.playerPos);
+        this.charWrapper.rotation.y = this.playerYaw;
+      }
+
+      // Respawn enemies on valid world spawn points
+      if (this.mode === 'play') {
+        await this.spawnDefaultEnemySquad();
+      }
+      this.lastNotice = `تم الدخول إلى: ${spec.nameAr}`;
+    } catch {
+      this.lastError = `تعذّر تحميل عالم ${spec.nameAr}، تم الإبقاء على العالم الحالي.`;
+    } finally {
+      this.playHud.worldLoading = false;
+      this.loadingLabel = null;
+      this.emitState();
+    }
+  }
+
   // --- Real Soldier & Robot Enemy Test Mode API ---
   public async spawnDefaultEnemySquad(): Promise<void> {
     this.playHud.enemyLoading = true;
     this.emitState();
-    await this.enemyManager.spawnWaveDefault();
+    await this.enemyManager.spawnWaveDefault(
+      this.worldSpawnPoints.length ? this.worldSpawnPoints : undefined,
+    );
     this.playHud.enemyLoading = false;
     this.playHud.enemiesAlive = this.enemyManager.aliveCount;
     this.playHud.enemiesTotal = this.enemyManager.enemies.length;
@@ -2851,24 +2929,54 @@ export class ShooterSceneManager {
 
         let hitEnemy = null as (typeof this.enemyManager.enemies)[number] | null;
         let hitEnemyDist = Infinity;
+        let isHeadshot = false;
+        const colliders = this.getActiveColliders();
+
+        // Check nearest wall/building/tank obstruction first so bullets never pass through walls!
+        let wallDist = Infinity;
+        const _wallPt = new THREE.Vector3();
+        for (const box of colliders) {
+          if (box.max.y < 0.8) continue;
+          const wh = this.raycaster.ray.intersectBox(box, _wallPt);
+          if (wh) {
+            const wd = wh.distanceTo(origin);
+            if (wd > 0.25 && wd < wallDist) wallDist = wd;
+          }
+        }
+
         for (const enemy of this.enemyManager.enemies) {
           if (!enemy.alive) continue;
+          // 1) Head hitbox (1.8x headshot bonus!)
+          _vecA.copy(enemy.group.position);
+          _vecA.y += 1.66;
+          const headDistToRay = this.raycaster.ray.distanceToPoint(_vecA);
+          const headAlong = _vecB.copy(_vecA).sub(origin).dot(rayDir);
+          if (headAlong > 0 && headDistToRay < 0.3 && headAlong < hitEnemyDist && headAlong < wallDist) {
+            hitEnemyDist = headAlong;
+            hitEnemy = enemy;
+            isHeadshot = true;
+            continue;
+          }
+          // 2) Torso hitbox
           _vecA.copy(enemy.group.position);
           _vecA.y += 1.05;
           const distToRay = this.raycaster.ray.distanceToPoint(_vecA);
           const along = _vecB.copy(_vecA).sub(origin).dot(rayDir);
-          if (along > 0 && distToRay < 0.72 && along < hitEnemyDist) {
+          if (along > 0 && distToRay < 0.68 && along < hitEnemyDist && along < wallDist) {
             hitEnemyDist = along;
             hitEnemy = enemy;
+            isHeadshot = false;
           }
         }
 
-        const hitSomethingEnemyFirst = hitEnemy && hitEnemyDist <= minDist;
-        const hitDistance = hitSomethingEnemyFirst ? hitEnemyDist : minDist;
-        const impactPoint = (hitSomethingEnemyFirst || hitTarget)
-          ? origin.clone().addScaledVector(rayDir, hitDistance)
-          : origin.clone().addScaledVector(rayDir, 18);
-        if (!hitSomethingEnemyFirst && !hitTarget) impactPoint.y = Math.max(0.08, impactPoint.y);
+        const hitTargetBeforeWall = hitTarget && minDist < wallDist;
+        const hitSomethingEnemyFirst = hitEnemy && hitEnemyDist <= (hitTargetBeforeWall ? minDist : wallDist);
+        const hitWallOnly = !hitSomethingEnemyFirst && !hitTargetBeforeWall && wallDist < 42;
+        const hitDistance = hitSomethingEnemyFirst ? hitEnemyDist : hitTargetBeforeWall ? minDist : hitWallOnly ? wallDist : 18;
+        const impactPoint = origin.clone().addScaledVector(rayDir, hitDistance);
+        if (!hitSomethingEnemyFirst && !hitTargetBeforeWall && !hitWallOnly) {
+          impactPoint.y = Math.max(0.08, impactPoint.y);
+        }
 
         if (spec.splashRadius && p === 0) {
           this.vfx.spawnShockwave(impactPoint, 0xff5a1f, spec.splashRadius);
@@ -2891,18 +2999,21 @@ export class ShooterSceneManager {
           });
         } else if (hitSomethingEnemyFirst && hitEnemy) {
           anyHit = true;
-          totalDmg += spec.damage;
-          this.vfx.spawnImpactSparks(impactPoint, 0xff9b38, 12);
-          const killed = this.enemyManager.damageEnemy(hitEnemy, spec.damage, rayDir, 2.2);
+          const dmg = isHeadshot ? Math.round(spec.damage * 1.8) : spec.damage;
+          totalDmg += dmg;
+          this.playHud.lastHitHeadshot = isHeadshot;
+          this.vfx.spawnImpactSparks(impactPoint, isHeadshot ? 0xfef08a : 0xff9b38, isHeadshot ? 18 : 12);
+          const killed = this.enemyManager.damageEnemy(hitEnemy, dmg, rayDir, isHeadshot ? 3.2 : 2.2);
           if (!killed) this.audio.playHit(this.weaponId);
           this.playHud.enemiesAlive = this.enemyManager.aliveCount;
-        } else if (hitTarget) {
+        } else if (hitTargetBeforeWall && hitTarget) {
           anyHit = true;
           totalDmg += spec.damage;
+          this.playHud.lastHitHeadshot = false;
           const droneHits = Math.max(1, Math.round(spec.damage / 26));
           this.damageTarget(hitTarget, droneHits, impactPoint);
         } else if (p < 2) {
-          this.vfx.spawnImpactSparks(impactPoint, spec.muzzleColor ?? 0xfbbf24, 6);
+          this.vfx.spawnImpactSparks(impactPoint, hitWallOnly ? 0xe5e7eb : spec.muzzleColor ?? 0xfbbf24, hitWallOnly ? 8 : 6);
         }
       }
 
@@ -3200,8 +3311,14 @@ export class ShooterSceneManager {
     }
     this.syncCombatHud();
 
-    // Update real soldier & robot enemy AI every frame!
-    this.enemyManager.update(dt, this.playerPos, this.camera.position);
+    // Update real soldier & robot enemy AI every frame (with active world colliders & LOS!)
+    this.enemyManager.update(
+      dt,
+      this.playerPos,
+      this.camera.position,
+      this.getActiveColliders(),
+      this.activeArenaRadius,
+    );
 
     // Poll Android/Desktop OTG Gamepad API (works alongside Touch Controls simultaneously!)
     const gp = this.gamepad.poll();
@@ -3251,12 +3368,23 @@ export class ShooterSceneManager {
     _moveDir.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
 
     const hasInput = !this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && _moveDir.lengthSq() > 0.01;
-    // BASE MOVEMENT FIX: never let a lingering combat pose trap walking once past cancel window!
-    if (hasInput && this.actionLockTimer > 0 && this.combat.activeMove && this.combat.canCancelIntoNext) {
-      this.actionLockTimer = 0;
-      this.combat.activeMove = null;
-      this.combat.clearSpecialQueue();
-      this.activeStrike = null;
+    // BASE MOVEMENT FIX: never let a lingering combat or transition lock trap walking!
+    if (hasInput && this.actionLockTimer > 0) {
+      if (this.combat.activeMove && this.combat.canCancelIntoNext) {
+        this.actionLockTimer = 0;
+        this.combat.activeMove = null;
+        this.combat.clearSpecialQueue();
+        this.activeStrike = null;
+      } else if (
+        !this.combat.activeMove &&
+        this.reloadTimer <= 0 &&
+        this.weaponSwapTimer <= 0 &&
+        (this.playHud.stateName === 'change_dir' ||
+          this.playHud.stateName === 'jump_down' ||
+          this.playHud.stateName === 'idle')
+      ) {
+        this.actionLockTimer = 0;
+      }
     }
     if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
@@ -3310,14 +3438,14 @@ export class ShooterSceneManager {
     let blockedZ = false;
     let closeToBarrier = false;
     const pr = 0.45;
-    for (const box of this.barricades) {
+    for (const box of this.getActiveColliders()) {
       const nearX = nextX > box.min.x - 1.5 && nextX < box.max.x + 1.5;
       const nearZ = nextZ > box.min.z - 1.5 && nextZ < box.max.z + 1.5;
       if (nearX && nearZ) {
         closeToBarrier = true;
       }
-      // Allow vaulting/clearing smoothly right over top of barricades when jumping!
-      const canClearOver = this.playerPos.y > box.max.y - 0.58;
+      // Allow vaulting/clearing smoothly right over top of low cover barricades when jumping!
+      const canClearOver = box.max.y <= 1.8 && this.playerPos.y > box.max.y - 0.58;
       if (!canClearOver) {
         if (nextX > box.min.x - pr && nextX < box.max.x + pr && this.playerPos.z > box.min.z - pr && this.playerPos.z < box.max.z + pr) {
           blockedX = true;
@@ -3333,12 +3461,13 @@ export class ShooterSceneManager {
     if (!blockedX) this.playerPos.x = nextX;
     if (!blockedZ) this.playerPos.z = nextZ;
 
-    // Arena circular boundary
+    // Arena circular boundary (synced with active world radius)
+    const maxPlayerR = this.activeArenaRadius - 0.5;
     const distSq = this.playerPos.x * this.playerPos.x + this.playerPos.z * this.playerPos.z;
-    if (distSq > 19.2 * 19.2) {
+    if (distSq > maxPlayerR * maxPlayerR) {
       const len = Math.sqrt(distSq);
-      this.playerPos.x = (this.playerPos.x / len) * 19.2;
-      this.playerPos.z = (this.playerPos.z / len) * 19.2;
+      this.playerPos.x = (this.playerPos.x / len) * maxPlayerR;
+      this.playerPos.z = (this.playerPos.z / len) * maxPlayerR;
     }
 
     if (nextY <= 0) {
@@ -3852,6 +3981,7 @@ export class ShooterSceneManager {
     window.removeEventListener('blur', this.onWindowBlur);
 
     this.enemyManager.dispose();
+    this.worldManager.dispose();
     this.gamepad.dispose();
     this.clearActiveCharacter();
     this.tempSourceObjects.forEach((o) => disposeObject3D(o));

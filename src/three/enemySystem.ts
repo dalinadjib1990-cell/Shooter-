@@ -21,7 +21,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { autoRigCharacterModel } from './poseAutoRigger';
 
-export type EnemyArchetypeId = 'swat' | 'riot' | 'space_marine' | 'female_scifi' | 'robot';
+export type EnemyArchetypeId = 'swat' | 'riot' | 'space_marine' | 'female_scifi' | 'sniper' | 'robot';
 export type EnemyCombatRole = 'armed' | 'melee';
 export type EnemyAiState =
   | 'idle'
@@ -39,7 +39,9 @@ export type EnemyAiState =
 export interface EnemyArchetypeSpec {
   id: EnemyArchetypeId;
   ar: string;
+  roleLabelAr: string;
   glbUrl: string;
+  weaponUrl: string;
   isRobot: boolean;
   defaultRole: EnemyCombatRole;
   maxHealth: number;
@@ -49,94 +51,152 @@ export interface EnemyArchetypeSpec {
   damage: number;
   magSize: number;
   fireInterval: number;
+  spread: number;
   tintAccent: number;
 }
 
 export const ENEMY_ARCHETYPES: Record<EnemyArchetypeId, EnemyArchetypeSpec> = {
   swat: {
     id: 'swat',
-    ar: 'جندي SWAT',
+    ar: 'جندي عسكري (SWAT)',
+    roleLabelAr: 'متوازن',
     glbUrl: '/models/enemies/swat-police-officer.glb',
+    weaponUrl: '/models/weapons/smg.glb',
     isRobot: false,
     defaultRole: 'armed',
     maxHealth: 100,
     moveSpeed: 3.3,
-    detectRange: 19,
+    detectRange: 21,
     preferredRange: 9.0,
     damage: 7,
     magSize: 12,
     fireInterval: 0.72,
+    spread: 0.65,
     tintAccent: 0x38bdf8,
   },
   riot: {
     id: 'riot',
     ar: 'شرطة شغب',
+    roleLabelAr: 'قتال يدوي',
     glbUrl: '/models/enemies/riot-police-officer.glb',
+    weaponUrl: '/models/weapons/smg.glb',
     isRobot: false,
     defaultRole: 'melee',
     maxHealth: 125,
     moveSpeed: 3.7,
-    detectRange: 16,
+    detectRange: 17,
     preferredRange: 2.3,
     damage: 9,
     magSize: 0,
-    fireInterval: 1.15,
+    fireInterval: 1.12,
+    spread: 0.4,
     tintAccent: 0xf59e0b,
   },
   space_marine: {
     id: 'space_marine',
-    ar: 'مارينز فضائي',
+    ar: 'جندي ثقيل (مارينز)',
+    roleLabelAr: 'ثقيل / مدرّع',
     glbUrl: '/models/enemies/space-marine-character.glb',
+    weaponUrl: '/models/weapons/assault_rifle.glb',
     isRobot: false,
     defaultRole: 'armed',
-    maxHealth: 150,
-    moveSpeed: 2.9,
-    detectRange: 21,
+    maxHealth: 165,
+    moveSpeed: 2.65,
+    detectRange: 22,
     preferredRange: 10.5,
-    damage: 10,
-    magSize: 14,
-    fireInterval: 0.85,
+    damage: 11,
+    magSize: 16,
+    fireInterval: 0.88,
+    spread: 0.55,
     tintAccent: 0xf97316,
   },
   female_scifi: {
     id: 'female_scifi',
-    ar: 'مجندة مستقبلية',
+    ar: 'جندي سريع (مجندة)',
+    roleLabelAr: 'سريع / مراوغ',
     glbUrl: '/models/enemies/female-sci-fi-soldier.glb',
+    weaponUrl: '/models/weapons/smg.glb',
     isRobot: false,
     defaultRole: 'armed',
-    maxHealth: 95,
-    moveSpeed: 3.9,
-    detectRange: 19,
-    preferredRange: 8.5,
+    maxHealth: 85,
+    moveSpeed: 4.35,
+    detectRange: 20,
+    preferredRange: 8.2,
     damage: 6,
-    magSize: 16,
-    fireInterval: 0.56,
+    magSize: 18,
+    fireInterval: 0.52,
+    spread: 0.72,
     tintAccent: 0xa78bfa,
+  },
+  sniper: {
+    id: 'sniper',
+    ar: 'قناص بعيد المدى',
+    roleLabelAr: 'قناص',
+    glbUrl: '/models/enemies/swat-police-officer.glb',
+    weaponUrl: '/models/weapons/sniper.glb',
+    isRobot: false,
+    defaultRole: 'armed',
+    maxHealth: 80,
+    moveSpeed: 2.8,
+    detectRange: 28,
+    preferredRange: 14.5,
+    damage: 18,
+    magSize: 5,
+    fireInterval: 1.65,
+    spread: 0.28,
+    tintAccent: 0xeab308,
   },
   robot: {
     id: 'robot',
-    ar: 'جندي آلي (Robot)',
+    ar: 'روبوت قتالي (Robot)',
+    roleLabelAr: 'آلي / ثقيل',
     glbUrl: '/models/enemies/robot-soldier-1.glb',
+    weaponUrl: '/models/weapons/bullpup.glb',
     isRobot: true,
     defaultRole: 'armed',
-    maxHealth: 170,
+    maxHealth: 185,
     moveSpeed: 2.7,
-    detectRange: 22,
+    detectRange: 23,
     preferredRange: 9.8,
     damage: 11,
     magSize: 18,
-    fireInterval: 0.78,
+    fireInterval: 0.76,
+    spread: 0.5,
     tintAccent: 0xef4444,
   },
 };
 
 export const ENEMY_ARCHETYPE_ORDER: EnemyArchetypeId[] = [
   'swat',
-  'riot',
-  'space_marine',
   'female_scifi',
+  'space_marine',
+  'sniper',
+  'riot',
   'robot',
 ];
+
+const _losRay = new THREE.Ray();
+const _losDir = new THREE.Vector3();
+const _losHit = new THREE.Vector3();
+
+/** Returns true if straight line from A to B is unobstructed by any solid collider Box3 */
+export function hasLineOfSight(from: THREE.Vector3, to: THREE.Vector3, colliders: THREE.Box3[]): boolean {
+  if (!colliders.length) return true;
+  _losDir.subVectors(to, from);
+  const dist = _losDir.length();
+  if (dist < 0.05) return true;
+  _losDir.multiplyScalar(1 / dist);
+  _losRay.set(from, _losDir);
+  for (const box of colliders) {
+    // Only block LOS if obstacle is tall enough to obscure chest/head shots
+    if (box.max.y < 1.15) continue;
+    const hit = _losRay.intersectBox(box, _losHit);
+    if (hit && hit.distanceTo(from) < dist - 0.35) {
+      return false;
+    }
+  }
+  return true;
+}
 
 type EnemyClipKey =
   | 'idle'
@@ -472,14 +532,9 @@ export class EnemyManager {
     });
     group.add(modelRoot);
 
-    // Attach real metallic rifle prop onto RightHand for armed soldiers/robots!
+    // Attach real metallic weapon prop matching archetype onto RightHand
     if (finalRole === 'armed') {
-      const wUrl = spec.isRobot
-        ? '/models/weapons/bullpup.glb'
-        : archetype === 'space_marine'
-          ? '/models/weapons/assault_rifle.glb'
-          : '/models/weapons/smg.glb';
-      const wProto = await this.loadWeaponPrototype(wUrl);
+      const wProto = await this.loadWeaponPrototype(spec.weaponUrl);
       if (wProto) {
         const prop = wProto.clone(true);
         const hand =
@@ -558,16 +613,26 @@ export class EnemyManager {
     return enemy;
   }
 
-  public async spawnWaveDefault(): Promise<void> {
+  public async spawnWaveDefault(spawnPoints?: THREE.Vector3[]): Promise<void> {
     this.clearAll();
-    const layout: Array<[EnemyArchetypeId, number, number, EnemyCombatRole]> = [
+    const fallback: Array<[EnemyArchetypeId, number, number, EnemyCombatRole]> = [
       ['swat', -6.5, 9.5, 'armed'],
       ['riot', 2.5, 6.2, 'melee'],
       ['robot', 7.2, 10.2, 'armed'],
-      ['female_scifi', -1.8, 12.2, 'armed'],
+      ['sniper', -1.8, 12.2, 'armed'],
+    ];
+    const roles: Array<[EnemyArchetypeId, EnemyCombatRole]> = [
+      ['swat', 'armed'],
+      ['riot', 'melee'],
+      ['robot', 'armed'],
+      ['sniper', 'armed'],
     ];
     await Promise.all(
-      layout.map(([id, x, z, role]) => this.spawnEnemy(id, new THREE.Vector3(x, 0, z), role)),
+      fallback.map(([id, fx, fz, role], idx) => {
+        const sp = spawnPoints && spawnPoints[idx] ? spawnPoints[idx] : new THREE.Vector3(fx, 0, fz);
+        const [rId, rMode] = roles[idx] ?? [id, role];
+        return this.spawnEnemy(rId, new THREE.Vector3(sp.x, 0, sp.z), rMode);
+      }),
     );
   }
 
@@ -621,12 +686,39 @@ export class EnemyManager {
     return false;
   }
 
-  public update(dt: number, playerPos: THREE.Vector3, cameraPos: THREE.Vector3): void {
+  public update(
+    dt: number,
+    playerPos: THREE.Vector3,
+    cameraPos: THREE.Vector3,
+    colliders: THREE.Box3[] = [],
+    arenaRadius = 18.2,
+  ): void {
     // Limit simultaneous active attackers so enemies NEVER dogpile at the exact same instant
     const MAX_ATTACKERS = 2;
     let activeAttackers = this.enemies.filter(
       (e) => e.alive && (e.state === 'fire' || e.state === 'aim' || e.state === 'melee_attack'),
     ).length;
+
+    const pushOutOfColliders = (pos: THREE.Vector3, pad = 0.48) => {
+      for (const box of colliders) {
+        if (
+          pos.x > box.min.x - pad &&
+          pos.x < box.max.x + pad &&
+          pos.z > box.min.z - pad &&
+          pos.z < box.max.z + pad
+        ) {
+          const dMinX = Math.abs(pos.x - (box.min.x - pad));
+          const dMaxX = Math.abs(box.max.x + pad - pos.x);
+          const dMinZ = Math.abs(pos.z - (box.min.z - pad));
+          const dMaxZ = Math.abs(box.max.z + pad - pos.z);
+          const m = Math.min(dMinX, dMaxX, dMinZ, dMaxZ);
+          if (m === dMinX) pos.x = box.min.x - pad;
+          else if (m === dMaxX) pos.x = box.max.x + pad;
+          else if (m === dMinZ) pos.z = box.min.z - pad;
+          else pos.z = box.max.z + pad;
+        }
+      }
+    };
 
     for (const e of this.enemies) {
       e.mixer.update(dt);
@@ -663,12 +755,14 @@ export class EnemyManager {
       e.velX = THREE.MathUtils.damp(e.velX, 0, 9, dt);
       e.velZ = THREE.MathUtils.damp(e.velZ, 0, 9, dt);
 
-      // Clamp inside arena circle
+      // Keep enemies clear of buildings, tanks, trees & arena boundary
+      pushOutOfColliders(e.group.position);
+      const maxR = Math.max(8, arenaRadius - 1.2);
       const rSq = e.group.position.x * e.group.position.x + e.group.position.z * e.group.position.z;
-      if (rSq > 18.2 * 18.2) {
+      if (rSq > maxR * maxR) {
         const len = Math.sqrt(rSq);
-        e.group.position.x = (e.group.position.x / len) * 18.2;
-        e.group.position.z = (e.group.position.z / len) * 18.2;
+        e.group.position.x = (e.group.position.x / len) * maxR;
+        e.group.position.z = (e.group.position.z / len) * maxR;
       }
 
       if (e.state === 'hit') {
@@ -756,13 +850,22 @@ export class EnemyManager {
           continue;
         }
 
-        if (dist > e.spec.preferredRange + 2.2) {
+        const eyeFrom = e.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+        const eyeTo = playerPos.clone().add(new THREE.Vector3(0, 1.25, 0));
+        const canSeePlayer = hasLineOfSight(eyeFrom, eyeTo, colliders);
+
+        if (!canSeePlayer) {
+          // Strafe sideways around obstacle until line-of-sight clears!
+          const sideSign = e.id % 2 === 0 ? 1 : -1;
+          moveAlong(-nz * sideSign * 0.8 + nx * 0.35, nx * sideSign * 0.8 + nz * 0.35, e.spec.moveSpeed * 0.88);
+          this.playClip(e, 'strafe');
+        } else if (dist > e.spec.preferredRange + 2.2) {
           // Advance toward shooting range
           e.state = 'chase';
           const spd = dist > e.spec.preferredRange + 6 ? e.spec.moveSpeed * 1.3 : e.spec.moveSpeed;
           moveAlong(nx, nz, spd);
           this.playClip(e, dist > e.spec.preferredRange + 6 ? 'run' : 'walk');
-        } else if (dist < 4.5) {
+        } else if (dist < (e.archetype === 'sniper' ? 7.0 : 4.5)) {
           // Backpedal slightly to maintain safe firing distance
           moveAlong(-nx, -nz, e.spec.moveSpeed * 0.65);
           this.playClip(e, 'strafe');
@@ -774,9 +877,14 @@ export class EnemyManager {
             e.ammo -= 1;
             e.attackCooldown = e.spec.fireInterval * (0.9 + Math.random() * 0.35);
             this.playClip(e, 'fire', 0.06);
-            const from = e.group.position.clone().add(new THREE.Vector3(0, 1.35, 0));
-            const spread = new THREE.Vector3((Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.7);
-            const to = playerPos.clone().add(new THREE.Vector3(0, 1.25, 0)).add(spread);
+            const from = eyeFrom;
+            const spreadAmt = e.spec.spread;
+            const spread = new THREE.Vector3(
+              (Math.random() - 0.5) * spreadAmt,
+              (Math.random() - 0.5) * (spreadAmt * 0.5),
+              (Math.random() - 0.5) * spreadAmt,
+            );
+            const to = eyeTo.clone().add(spread);
             this.onEnemyShoot?.(from, to, e.spec.damage, e.spec.isRobot);
           } else {
             e.state = 'aim';

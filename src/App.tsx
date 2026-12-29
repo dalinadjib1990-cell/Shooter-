@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Code2, Crosshair, Gamepad2, Upload, X, AlertTriangle, CheckCircle2, Layers } from 'lucide-react';
+import { Code2, Crosshair, Gamepad2, Globe2, Upload, X, AlertTriangle, CheckCircle2, Layers } from 'lucide-react';
 import { AssetAuditModal } from './components/AssetAuditModal';
 import { BottomDock } from './components/BottomDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
 import { UnityExportModal } from './components/UnityExportModal';
+import { WorldSelectorModal } from './components/WorldSelectorModal';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
+import { WORLD_CATALOG, type WorldId } from './three/worldManager';
 import { WEAPON_SPECS, type AnimationSlot, type AudioSlot, type SceneSnapshot } from './types';
 
 export default function App() {
@@ -22,6 +24,7 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [worldsOpen, setWorldsOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.16);
   const [touchSensitivity, setTouchSensitivity] = useState(1.0);
@@ -223,8 +226,20 @@ export default function App() {
           </div>
         )}
 
-        {/* Zone 3: Audit Report + Unity Export (compact icons on narrow phones so nothing clips!) */}
+        {/* Zone 3: Worlds + Audit Report + Unity Export (compact icons on narrow phones so nothing clips!) */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {snapshot && (
+            <button
+              type="button"
+              onClick={() => setWorldsOpen(true)}
+              aria-label="اختيار العالم"
+              title="اختيار العالم"
+              className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold rounded-lg bg-[rgba(14,18,26,0.92)] hover:bg-white/12 border border-amber-400/35 text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Globe2 className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">العوالم</span>
+            </button>
+          )}
           {snapshot && snapshot.animManifest.length > 0 && (
             <button
               type="button"
@@ -311,10 +326,24 @@ export default function App() {
             </div>
             {snapshot.playHud.lastDamageDealt > 0 && (
               <div className="flex items-baseline justify-between gap-4">
-                <span className="text-[11px] text-slate-400">آخر ضرر</span>
-                <span className="text-xs font-bold text-amber-300">-{snapshot.playHud.lastDamageDealt}</span>
+                <span className="text-[11px] text-slate-400">
+                  {snapshot.playHud.lastHitHeadshot ? 'إصابة رأس!' : 'آخر ضرر'}
+                </span>
+                <span
+                  className={`text-xs font-bold ${
+                    snapshot.playHud.lastHitHeadshot ? 'text-yellow-300' : 'text-amber-300'
+                  }`}
+                >
+                  -{snapshot.playHud.lastDamageDealt}
+                </span>
               </div>
             )}
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-[10px] text-slate-400">العالم</span>
+              <span className="text-[10px] font-semibold text-emerald-300 truncate max-w-[96px]">
+                {WORLD_CATALOG[(snapshot.playHud.activeWorldId as WorldId) || 'training_arena']?.nameAr ?? 'ساحة التدريب'}
+              </span>
+            </div>
             {snapshot.playHud.comboChainName && snapshot.playHud.comboStep > 0 && (
               <div className="flex items-baseline justify-between gap-4">
                 <span className="text-[11px] text-slate-400">الكومبو</span>
@@ -366,6 +395,7 @@ export default function App() {
               onReload={() => managerRef.current?.triggerReload()}
               onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
               onToggleCombatMode={() => managerRef.current?.toggleCombatMode()}
+              onOpenWorlds={() => setWorldsOpen(true)}
               onSpawnEnemy={(t, r, c) => void managerRef.current?.spawnTestEnemy(t, r, c)}
               onResetSquad={() => void managerRef.current?.spawnDefaultEnemySquad()}
               onDamageEnemy={() => managerRef.current?.damageNearestEnemy(35)}
@@ -514,6 +544,21 @@ export default function App() {
           open={auditOpen}
           onClose={() => setAuditOpen(false)}
           manifest={snapshot.animManifest}
+        />
+      )}
+
+      {/* Real 3D World Selector Modal */}
+      {snapshot && (
+        <WorldSelectorModal
+          open={worldsOpen}
+          activeWorldId={(snapshot.playHud.activeWorldId as WorldId) || 'training_arena'}
+          loading={Boolean(snapshot.playHud.worldLoading)}
+          onSelectWorld={(id) => {
+            setWorldsOpen(false);
+            if (snapshot.mode !== 'play') managerRef.current?.setMode('play');
+            void managerRef.current?.loadWorld(id);
+          }}
+          onClose={() => setWorldsOpen(false)}
         />
       )}
     </div>
