@@ -5,12 +5,15 @@ import {
   CheckCircle2,
   Code2,
   Crosshair,
+  Download,
   Gamepad2,
   Globe2,
   Heart,
   Layers,
   Maximize2,
   Minimize2,
+  RotateCcw,
+  Skull,
   Target,
   Trophy,
   Upload,
@@ -19,7 +22,9 @@ import {
 import { AssetAuditModal } from './components/AssetAuditModal';
 import { BottomDock } from './components/BottomDock';
 import { MobileTouchControls } from './components/MobileTouchControls';
+import { SplashEntryScreen } from './components/SplashEntryScreen';
 import { UnityExportModal } from './components/UnityExportModal';
+import { usePWAInstall } from './components/usePWAInstall';
 import { WorldSelectorModal } from './components/WorldSelectorModal';
 import { ShooterSceneManager } from './three/ShooterSceneManager';
 import { type WorldId } from './three/worldManager';
@@ -43,8 +48,11 @@ export default function App() {
   const [worldsOpen, setWorldsOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [musicVolume, setMusicVolume] = useState(0.16);
+  const [musicOn, setMusicOn] = useState(true);
+  const [splashOpen, setSplashOpen] = useState(true);
   const [touchSensitivity, setTouchSensitivity] = useState(1.0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const pwa = usePWAInstall();
 
   useEffect(() => {
     const syncFs = () => {
@@ -83,6 +91,58 @@ export default function App() {
     } catch {
       // Fullscreen rejected by browser policy
     }
+  }, []);
+
+  const ensureFullscreenLandscape = useCallback(async () => {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (!document.fullscreenElement) {
+        if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      }
+      const orient = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape');
+      }
+    } catch {
+      // Ignored if browser denies fullscreen/orientation lock
+    }
+  }, []);
+
+  const handleToggleSplashMusic = useCallback(() => {
+    setMusicOn((prev) => {
+      const next = !prev;
+      if (next) {
+        managerRef.current?.setMusicVolume(musicVolume > 0.02 ? musicVolume : 0.16);
+        managerRef.current?.startMusic();
+      } else {
+        managerRef.current?.stopMusic();
+      }
+      return next;
+    });
+  }, [musicVolume]);
+
+  const handleEnsureMusicStarted = useCallback(() => {
+    if (!musicOn) return;
+    managerRef.current?.startMusic();
+  }, [musicOn]);
+
+  const handleStartPlayFromSplash = useCallback(() => {
+    setSplashOpen(false);
+    void ensureFullscreenLandscape();
+    managerRef.current?.setMode('play');
+    if (musicOn) {
+      managerRef.current?.startMusic();
+    } else {
+      managerRef.current?.stopMusic();
+    }
+  }, [ensureFullscreenLandscape, musicOn]);
+
+  const handleOpenStudioFromSplash = useCallback(() => {
+    setSplashOpen(false);
+    managerRef.current?.setMode('studio');
   }, []);
 
   useEffect(() => {
@@ -284,8 +344,20 @@ export default function App() {
             </div>
           )}
 
-          {/* Zone 3: Worlds + Audit Report + Unity Export + Fullscreen */}
+          {/* Zone 3: Install + Worlds + Audit Report + Unity Export + Fullscreen */}
           <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {!pwa.isInstalled && (
+              <button
+                type="button"
+                onClick={() => void pwa.install()}
+                aria-label="تثبيت التطبيق"
+                title="تثبيت التطبيق على الهاتف"
+                className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold rounded-lg bg-purple-600/90 hover:bg-purple-500 border border-purple-300/40 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">تثبيت</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void toggleFullscreen()}
@@ -433,7 +505,63 @@ export default function App() {
             </div>
           )}
 
-          {snapshot.touchControlsEnabled && (
+          {/* Game Over / Replay Overlay when Hero Dies */}
+          {snapshot.playHud.health <= 0 && (
+            <div
+              dir="rtl"
+              className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4 pointer-events-auto"
+            >
+              <div className="w-full max-w-sm rounded-2xl bg-[#0e121c] border border-rose-500/45 p-5 sm:p-6 text-center shadow-2xl">
+                <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400/40 flex items-center justify-center">
+                  <Skull className="w-6 h-6 text-rose-400" />
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white mb-1">
+                  انتهت المعركة
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 mb-4">
+                  سقط المحارب في الميدان — هل تريد إعادة المواجهة؟
+                </p>
+
+                <div className="grid grid-cols-2 gap-2.5 mb-5">
+                  <div className="rounded-xl bg-white/5 border border-white/10 py-2.5 px-3">
+                    <div className="text-[11px] text-slate-400">النقاط</div>
+                    <div className="font-display text-lg font-bold text-amber-400 tabular-nums">
+                      {snapshot.playHud.score}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white/5 border border-white/10 py-2.5 px-3">
+                    <div className="text-[11px] text-slate-400">الأعداء المتبقّون</div>
+                    <div className="font-display text-lg font-bold text-rose-300 tabular-nums">
+                      {snapshot.playHud.enemiesTotal
+                        ? `${snapshot.playHud.enemiesAlive}/${snapshot.playHud.enemiesTotal}`
+                        : `${snapshot.playHud.targetsAlive}/${snapshot.playHud.targetsTotal}`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => managerRef.current?.replayMatch()}
+                    className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-[#0c0f14] font-extrabold text-sm cursor-pointer shadow-lg"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>إعادة اللعب</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => managerRef.current?.setMode('studio')}
+                    className="flex items-center justify-center gap-1.5 py-3 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-slate-100 font-bold text-sm cursor-pointer"
+                  >
+                    <ArrowRight className="w-4 h-4 text-amber-400" />
+                    <span>الاستوديو</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {snapshot.touchControlsEnabled && snapshot.playHud.health > 0 && (
             <MobileTouchControls
               hud={snapshot.playHud}
               weaponClass={snapshot.weaponClass}
@@ -635,6 +763,50 @@ export default function App() {
           }}
           onClose={() => setWorldsOpen(false)}
         />
+      )}
+
+      {/* Fullscreen Splash / Entry Screen with User Artwork, Waiting Music & PWA Install */}
+      {splashOpen && (
+        <SplashEntryScreen
+          musicOn={musicOn}
+          onToggleMusic={handleToggleSplashMusic}
+          onEnsureMusicStarted={handleEnsureMusicStarted}
+          onStartPlay={handleStartPlayFromSplash}
+          onOpenStudio={handleOpenStudioFromSplash}
+          isInstalled={pwa.isInstalled}
+          isIOS={pwa.isIOS}
+          showInstallGuide={pwa.showGuide}
+          onInstallClick={() => void pwa.install()}
+          onCloseInstallGuide={() => pwa.setShowGuide(false)}
+        />
+      )}
+
+      {/* Studio Install Guide Modal if clicked from Studio header */}
+      {!splashOpen && pwa.showGuide && (
+        <div
+          dir="rtl"
+          onClick={() => pwa.setShowGuide(false)}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-[#111521] border border-purple-400/40 p-5 text-slate-100 shadow-2xl"
+          >
+            <h3 className="font-bold text-base text-white mb-2">تثبيت Shooter 3D على الهاتف</h3>
+            <p className="text-sm text-slate-300 leading-relaxed mb-4">
+              {pwa.isIOS
+                ? 'اضغط على زر المشاركة في Safari ثم اختر «إضافة إلى الشاشة الرئيسية».'
+                : 'افتح قائمة المتصفح (⋮) ثم اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».'}
+            </p>
+            <button
+              type="button"
+              onClick={() => pwa.setShowGuide(false)}
+              className="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-sm font-bold text-white cursor-pointer"
+            >
+              فهمت
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -319,3 +319,64 @@ export function buildArmedRunClip(
 
   return new THREE.AnimationClip('armed_run', dur, tracks);
 }
+
+const COMBAT_UPPER_BODY_RE = /Spine|Neck|Head|Shoulder|Arm|ForeArm|Hand|Thumb|Index|Middle|Ring|Pinky/i;
+
+/**
+ * Generates a natural combat-ready guard walking clip (`combat_walk`) by blending:
+ *   - Lower body + root hip stride/bounce strictly from `walkClip` (`walk_fwd_left`)
+ *   - Raised boxing guard upper body, arms, and clenched fists from `guardClip` (`jab_cross` frame 0)
+ * Adds subtle athletic torso sway synced with the walk cycle so unarmed movement looks ready to fight.
+ */
+export function buildCombatGuardWalkClip(
+  walkClip: THREE.AnimationClip,
+  guardClip: THREE.AnimationClip,
+): THREE.AnimationClip {
+  const tracks: THREE.KeyframeTrack[] = [];
+  const dur = walkClip.duration;
+
+  for (const tr of walkClip.tracks) {
+    const bone = tr.name.split('.')[0];
+    if (!COMBAT_UPPER_BODY_RE.test(bone)) {
+      tracks.push(tr.clone());
+    }
+  }
+
+  const sampleTimes = [0, dur * 0.25, dur * 0.5, dur * 0.75, dur];
+  const tmpQ = new THREE.Quaternion();
+  const swayQ = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+
+  for (const tr of guardClip.tracks) {
+    if (!(tr instanceof THREE.QuaternionKeyframeTrack)) continue;
+    const bone = tr.name.split('.')[0];
+    if (!COMBAT_UPPER_BODY_RE.test(bone)) continue;
+    if (!tr.values || tr.values.length < 4) continue;
+
+    const vals: number[] = [];
+    for (let i = 0; i < sampleTimes.length; i++) {
+      const phase = (i / (sampleTimes.length - 1)) * Math.PI * 2;
+      tmpQ.set(tr.values[0], tr.values[1], tr.values[2], tr.values[3]);
+      if (/Spine$/i.test(bone)) {
+        // Slight athletic forward guard lean + stride counter-rotation
+        euler.set(0.05, Math.sin(phase) * 0.06, Math.cos(phase) * 0.02);
+        swayQ.setFromEuler(euler);
+        tmpQ.multiply(swayQ);
+      } else if (/Spine1$/i.test(bone)) {
+        euler.set(0, Math.sin(phase) * 0.04, 0);
+        swayQ.setFromEuler(euler);
+        tmpQ.multiply(swayQ);
+      } else if (/ForeArm/i.test(bone)) {
+        // Subtle breathing/guard rhythm in forearms
+        euler.set(Math.sin(phase) * 0.035, 0, 0);
+        swayQ.setFromEuler(euler);
+        tmpQ.multiply(swayQ);
+      }
+      vals.push(tmpQ.x, tmpQ.y, tmpQ.z, tmpQ.w);
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(tr.name, sampleTimes, vals));
+  }
+
+  return new THREE.AnimationClip('combat_walk', dur, tracks);
+}
+

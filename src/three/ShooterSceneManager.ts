@@ -29,6 +29,7 @@ import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarr
 import {
   applyWeaponFingerGrip,
   buildArmedRunClip,
+  buildCombatGuardWalkClip,
   solveLeftHandIK,
   type ArmBonesForIK,
 } from './weaponGripAndIK';
@@ -288,6 +289,7 @@ export class ShooterSceneManager {
   private gamepadLookY = 0;
   private gamepadMoveX = 0;
   private gamepadMoveY = 0;
+  private hitStopTimer = 0;
   private activeStrike: {
     id: string;
     sfxKind: MeleeSfxKind;
@@ -304,6 +306,9 @@ export class ShooterSceneManager {
     hitIds: Set<number>;
     duration: number;
     elapsed: number;
+    targetPos?: THREE.Vector3;
+    closeDist?: number;
+    closeSpeed?: number;
   } | null = null;
 
   private playHud: PlayHudState = {
@@ -932,6 +937,32 @@ export class ShooterSceneManager {
           rawSourceClip: armedRunClip,
           sourceRig: loaded.rig,
           activeClip: armedRunClip,
+        });
+      }
+
+      // Build combat-ready guard walk (`combat_walk`: walk_fwd_left legs + jab_cross boxing guard upper body/fists!)
+      const walkRec = this.clipRecords.find((r) => r.item.id === 'walk_fwd_left');
+      const jabRec = this.clipRecords.find((r) => r.item.id === 'jab_cross');
+      if (walkRec?.activeClip && jabRec?.activeClip) {
+        const combatWalkClip = buildCombatGuardWalkClip(walkRec.activeClip, jabRec.activeClip);
+        this.clipRecords.push({
+          item: {
+            id: 'combat_walk',
+            name: 'مشي بوضعية القتال (استعداد)',
+            slot: 'walk',
+            source: 'builtin',
+            duration: Number(combatWalkClip.duration.toFixed(2)),
+            category: 'movement',
+            weaponClass: 'unarmed',
+            combatOk: true,
+            loaded: true,
+            note: 'يمزج حركة أرجل walk_fwd_left مع وضعية الاستعداد القتالية من jab_cross',
+            matchedBones: loaded.rig.allBoneNames.length,
+            totalTracks: combatWalkClip.tracks.length,
+          },
+          rawSourceClip: combatWalkClip,
+          sourceRig: loaded.rig,
+          activeClip: combatWalkClip,
         });
       }
 
@@ -1980,6 +2011,14 @@ export class ShooterSceneManager {
     return this.audio.getMusicVolume();
   }
 
+  public startMusic(): void {
+    this.audio.startFightMusic();
+  }
+
+  public stopMusic(): void {
+    this.audio.stopFightMusic();
+  }
+
   public resetTargets(): void {
     this.targets.forEach((t) => {
       t.health = t.maxHealth;
@@ -2263,12 +2302,47 @@ export class ShooterSceneManager {
 
   private getNearestTargetDistance(): number {
     let best = 999;
+    for (const e of this.enemyManager.enemies) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.group.position.x - this.playerPos.x, e.group.position.z - this.playerPos.z);
+      if (d < best) best = d;
+    }
     for (const t of this.targets) {
       if (!t.alive) continue;
       const d = t.group.position.distanceTo(this.playerPos);
       if (d < best) best = d;
     }
     return best;
+  }
+
+  /**
+   * Soft melee target finder prioritizing alive soldiers/robots over drones.
+   * Ensures strikes lock cleanly onto the nearest opponent within combat reach.
+   */
+  private findNearestCombatTarget(maxDist = 6.2): { pos: THREE.Vector3; dist: number; isEnemy: boolean } | null {
+    let bestEnemy: { pos: THREE.Vector3; dist: number; isEnemy: boolean } | null = null;
+    for (const e of this.enemyManager.enemies) {
+      if (!e.alive) continue;
+      const dx = e.group.position.x - this.playerPos.x;
+      const dz = e.group.position.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= maxDist && (!bestEnemy || d < bestEnemy.dist)) {
+        bestEnemy = { pos: e.group.position, dist: d, isEnemy: true };
+      }
+    }
+    if (bestEnemy) return bestEnemy;
+
+    let bestDrone: { pos: THREE.Vector3; dist: number; isEnemy: boolean } | null = null;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      const dx = t.group.position.x - this.playerPos.x;
+      const dz = t.group.position.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= maxDist && (!bestDrone || d < bestDrone.dist)) {
+        bestDrone = { pos: t.group.position, dist: d, isEnemy: false };
+      }
+    }
+    return bestDrone;
   }
 
   private getCurrentStickDirection(): MoveDirection {
@@ -2629,6 +2703,26 @@ export class ShooterSceneManager {
     this.meleeCooldown = Math.max(0.16, effDur * 0.35);
     this.comboWindowTimer = Math.max(1.35, effDur + 0.55);
 
+    // Auto-target lock-on & magnetic gap-closing step in Play Mode so melee hits make crisp contact!
+    let targetPos: THREE.Vector3 | undefined;
+    let closeDist: number | undefined;
+    let closeSpeed: number | undefined;
+    if (this.mode === 'play') {
+      const lock = this.findNearestCombatTarget(6.2);
+      if (lock) {
+        const dx = lock.pos.x - this.playerPos.x;
+        const dz = lock.pos.z - this.playerPos.z;
+        if (dx * dx + dz * dz > 0.01) {
+          this.playerYaw = Math.atan2(dx, dz);
+        }
+        targetPos = lock.pos;
+        if (lock.dist > 1.24 && lock.dist <= 5.6) {
+          closeDist = 1.12;
+          closeSpeed = Math.min(11.5, Math.max(4.6, (lock.dist - closeDist) / Math.max(0.12, effDur * 0.34)));
+        }
+      }
+    }
+
     if (this.charWrapper) {
       _vecA.copy(this.charWrapper.position);
       _forward.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)).normalize();
@@ -2661,6 +2755,9 @@ export class ShooterSceneManager {
       hitIds: new Set<number>(),
       duration: effDur,
       elapsed: 0,
+      targetPos,
+      closeDist,
+      closeSpeed,
     };
     this.syncCombatHud();
     this.emitState();
@@ -2819,6 +2916,12 @@ export class ShooterSceneManager {
 
   public triggerDeathPreview(): void {
     this.isDeadState = true;
+    this.activeStrike = null;
+    this.virtualFireHold = false;
+    this.virtualBlock = false;
+    this.powerChargeHeld = false;
+    this.playerVel.set(0, 0, 0);
+    this.combat.state = 'dead';
     this.tripleKickQueue = [];
     this.playHud.tripleKickActive = false;
     this.deathStep = (this.deathStep % 3) + 1;
@@ -2833,6 +2936,8 @@ export class ShooterSceneManager {
 
   public respawnWarrior(): void {
     this.isDeadState = false;
+    this.hitStopTimer = 0;
+    this.activeStrike = null;
     this.combat.reset();
     this.powerChargeHeld = false;
     this.playHud.health = this.playHud.maxHealth;
@@ -2841,8 +2946,61 @@ export class ShooterSceneManager {
     this.actionLockTimer = 0;
     this.syncCombatHud();
     if (this.activePreset === 'desert_warrior') {
-      this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'proc_idle', 0.15, false, this.weaponClass === 'firearm' ? 0.05 : 1.0);
+      this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.15, false, 1.0);
     }
+    this.emitState();
+  }
+
+  public replayMatch(): void {
+    const wSpec = WORLD_CATALOG[this.activeWorldId];
+    this.isDeadState = false;
+    this.isPlaying = true;
+    this.hitStopTimer = 0;
+    this.activeStrike = null;
+    this.virtualBlock = false;
+    this.virtualFireHold = false;
+    this.virtualAim = false;
+    this.virtualCrouch = false;
+    this.virtualCrawl = false;
+    this.virtualSprint = false;
+    this.powerChargeHeld = false;
+    this.tripleKickQueue = [];
+    this.playHud.tripleKickActive = false;
+    this.combat.reset();
+    this.actionLockTimer = 0;
+    this.meleeCooldown = 0;
+    this.shootCooldown = 0;
+    this.reloadTimer = 0;
+    this.comboWindowTimer = 0;
+    this.counterWindowTimer = 0;
+    this.playerPos.set(wSpec.playerSpawn.x, 0, wSpec.playerSpawn.z);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = wSpec.playerSpawn.yaw;
+    this.playerGrounded = true;
+    this.camOrbitYaw = Math.PI;
+    this.camOrbitPitch = 0.24;
+    if (this.charWrapper) {
+      this.charWrapper.position.set(wSpec.playerSpawn.x, 0, wSpec.playerSpawn.z);
+      this.charWrapper.rotation.set(0, wSpec.playerSpawn.yaw, 0);
+    }
+    this.magAmmoMap = this.createInitialMagAmmo();
+    this.reserveAmmoMap = this.createInitialReserveAmmo();
+    this.syncAmmoHud();
+    this.playHud.health = this.playHud.maxHealth;
+    this.playHud.score = 0;
+    this.playHud.reloading = false;
+    this.playHud.reloadProgress = 0;
+    this.playHud.hitFlash = false;
+    this.playHud.lastHitHeadshot = false;
+    this.playHud.activeAction = 'استعداد قتالي';
+    this.playHud.stateName = this.weaponClass === 'firearm' ? 'armed_idle' : 'idle';
+    this.resetTargets();
+    this.syncCombatHud();
+    if (this.activePreset === 'desert_warrior') {
+      this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.12, false, 1.0);
+    }
+    this.audio.startFightMusic();
+    void this.spawnDefaultEnemySquad();
     this.emitState();
   }
 
@@ -3264,13 +3422,47 @@ export class ShooterSceneManager {
       this.activeStrike.elapsed += dt;
       const norm = this.activeStrike.elapsed / Math.max(0.01, this.activeStrike.duration);
 
+      // Magnetic soft lock-on & closing step so fist/foot lands directly on target with ZERO empty gap!
+      if (this.activeStrike.targetPos && norm < this.activeStrike.hitEnd) {
+        const tPos = this.activeStrike.targetPos;
+        const tdx = tPos.x - this.playerPos.x;
+        const tdz = tPos.z - this.playerPos.z;
+        const tDist = Math.hypot(tdx, tdz);
+        if (tDist > 0.08 && tDist < 6.8) {
+          const desiredYaw = Math.atan2(tdx, tdz);
+          let yDiff = desiredYaw - this.playerYaw;
+          while (yDiff > Math.PI) yDiff -= Math.PI * 2;
+          while (yDiff < -Math.PI) yDiff += Math.PI * 2;
+          this.playerYaw += yDiff * Math.min(1, dt * 18);
+
+          const cDist = this.activeStrike.closeDist ?? 1.12;
+          if (this.activeStrike.closeSpeed && tDist > cDist && norm < Math.max(0.32, this.activeStrike.hitStart + 0.12)) {
+            const step = Math.min(tDist - cDist, this.activeStrike.closeSpeed * dt);
+            const candX = this.playerPos.x + (tdx / tDist) * step;
+            const candZ = this.playerPos.z + (tdz / tDist) * step;
+            let hitWall = false;
+            const pr = 0.45;
+            for (const box of this.getActiveColliders()) {
+              if (candX > box.min.x - pr && candX < box.max.x + pr && candZ > box.min.z - pr && candZ < box.max.z + pr) {
+                hitWall = true;
+                break;
+              }
+            }
+            if (!hitWall) {
+              this.playerPos.x = candX;
+              this.playerPos.z = candZ;
+            }
+          }
+        }
+      }
+
       // 1. Soft air whoosh fires ONCE at move's swing frame (never fakes a punch hit!)
       if (!this.activeStrike.whooshFired && norm >= this.activeStrike.whooshFrac) {
         this.activeStrike.whooshFired = true;
         this.audio.playSwingWhoosh(this.activeStrike.sfxKind === 'finisher' || this.activeStrike.sfxKind === 'heavy' ? 1.0 : 0.72);
       }
 
-      // 2. Real collision hitbox check + deduped impact sound
+      // 2. Real collision hitbox check + deduped impact sound + exact contact point VFX + hit-stop!
       if (norm >= this.activeStrike.hitStart && norm <= this.activeStrike.hitEnd) {
         const fx = Math.sin(this.playerYaw);
         const fz = Math.cos(this.playerYaw);
@@ -3288,6 +3480,7 @@ export class ShooterSceneManager {
                 this.activeStrike.impactSoundFired = true;
                 this.audio.playMeleeImpact(this.activeStrike.sfxKind);
                 this.camShake = Math.max(this.camShake, 0.14 + this.activeStrike.damage * 0.0022);
+                this.hitStopTimer = this.activeStrike.sfxKind === 'finisher' || this.activeStrike.sfxKind === 'heavy' ? 0.052 : 0.036;
               }
               _vecB.copy(target.group.position);
               _vecB.y += 1.4;
@@ -3319,10 +3512,20 @@ export class ShooterSceneManager {
               if (!this.activeStrike.impactSoundFired) {
                 this.activeStrike.impactSoundFired = true;
                 this.audio.playMeleeImpact(this.activeStrike.sfxKind);
-                this.camShake = Math.max(this.camShake, 0.14 + this.activeStrike.damage * 0.0022);
+                this.camShake = Math.max(this.camShake, 0.15 + this.activeStrike.damage * 0.0024);
+                this.hitStopTimer = this.activeStrike.sfxKind === 'finisher' || this.activeStrike.sfxKind === 'heavy' ? 0.055 : 0.038;
               }
-              _vecB.set(dx / Math.max(0.05, dist), 0, dz / Math.max(0.05, dist));
-              this.vfx.spawnImpactSparks(enemy.group.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xff9b38, 12);
+              const invD = 1 / Math.max(0.05, dist);
+              const dirX = dx * invD;
+              const dirZ = dz * invD;
+              // Exact chest surface contact point between fist/foot and enemy body!
+              const contactPoint = new THREE.Vector3(
+                enemy.group.position.x - dirX * 0.42,
+                1.25,
+                enemy.group.position.z - dirZ * 0.42,
+              );
+              _vecB.set(dirX, 0, dirZ);
+              this.vfx.spawnImpactSparks(contactPoint, 0xffaa3b, 14);
               this.playHud.lastDamageDealt = this.activeStrike.damage;
               this.enemyManager.damageEnemy(enemy, this.activeStrike.damage, _vecB, this.activeStrike.knockback);
               this.playHud.enemiesAlive = this.enemyManager.aliveCount;
@@ -3494,6 +3697,22 @@ export class ShooterSceneManager {
     if (!blockedX) this.playerPos.x = nextX;
     if (!blockedZ) this.playerPos.z = nextZ;
 
+    // Soft hero-vs-enemy body separation so fighters never clip inside one another
+    if (!this.isDeadState) {
+      const minSep = 0.98;
+      for (const e of this.enemyManager.enemies) {
+        if (!e.alive) continue;
+        const ex = this.playerPos.x - e.group.position.x;
+        const ez = this.playerPos.z - e.group.position.z;
+        const ed = Math.hypot(ex, ez);
+        if (ed > 0.001 && ed < minSep) {
+          const push = (minSep - ed) * 0.72;
+          this.playerPos.x += (ex / ed) * push;
+          this.playerPos.z += (ez / ed) * push;
+        }
+      }
+    }
+
     // Arena circular boundary (synced with active world radius)
     const maxPlayerR = this.activeArenaRadius - 0.5;
     const distSq = this.playerPos.x * this.playerPos.x + this.playerPos.z * this.playerPos.z;
@@ -3566,7 +3785,8 @@ export class ShooterSceneManager {
             this.playClipById('walk_rifle', 0.11, false, walkSpeedScale);
           } else {
             const walkSpeedScale = THREE.MathUtils.clamp(horizSpeed / 2.8, 1.05, 1.75);
-            this.playClipById('walk_fwd_left', 0.11, false, walkSpeedScale);
+            const hasCombatWalk = this.clipRecords.some((r) => r.item.id === 'combat_walk' && r.activeClip);
+            this.playClipById(hasCombatWalk ? 'combat_walk' : 'walk_fwd_left', 0.11, false, walkSpeedScale);
           }
         } else {
           this.playSlotAction('walk', 0.18);
@@ -3679,6 +3899,15 @@ export class ShooterSceneManager {
 
     if (this.shootCooldown > 0) this.shootCooldown = Math.max(0, this.shootCooldown - dt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+
+    // Brief Tekken hit-stop micro-freeze on real melee impact for visceral contact weight!
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.vfx.update(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.pacer.schedule(this.tick);
+      return;
+    }
 
     // Animation Mixer update — ALWAYS tick in Play Mode so character never freezes if Studio started paused!
     if (this.mixer && (this.isPlaying || this.mode === 'play')) {

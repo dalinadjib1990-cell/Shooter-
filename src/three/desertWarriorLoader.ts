@@ -242,7 +242,8 @@ export async function loadDesertWarriorAnimClip(
       if (tr.values.length < 3) continue;
 
       const f0y = tr.values[1];
-      const maxDropY = -restHipsPosition.y * 0.56;
+      const isDeathClip = /death|dying/i.test(entry.id);
+      const maxDropY = -restHipsPosition.y * (isDeathClip ? 0.92 : 0.56);
       const out = new Float32Array(tr.values.length);
       for (let i = 0; i < tr.values.length; i += 3) {
         out[i] = restHipsPosition.x;
