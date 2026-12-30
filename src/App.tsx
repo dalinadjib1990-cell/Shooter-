@@ -516,9 +516,46 @@ export default function App() {
               {snapshot.playHud.missionNameAr} • موجة {snapshot.playHud.missionWaveIndex}/{snapshot.playHud.missionWaveTotal}
             </div>
           )}
+          {snapshot.playHud.activeSectorNameAr && !snapshot.playHud.bossNameAr && (
+            <div className="fixed top-10.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[rgba(12,16,24,0.84)] border border-sky-400/35 text-sky-100 text-[10px] font-bold whitespace-nowrap max-w-[90vw]">
+              <span className="truncate">{snapshot.playHud.activeSectorNameAr}</span>
+              {snapshot.playHud.stealthState && (
+                <span
+                  className={`px-1.5 py-[1px] rounded-full text-[9px] font-extrabold ${
+                    snapshot.playHud.stealthState === 'hidden'
+                      ? 'bg-emerald-500/25 text-emerald-200'
+                      : snapshot.playHud.stealthState === 'alert'
+                        ? 'bg-amber-500/25 text-amber-200'
+                        : 'bg-rose-500/25 text-rose-200'
+                  }`}
+                >
+                  {snapshot.playHud.stealthState === 'hidden'
+                    ? 'تسلّل'
+                    : snapshot.playHud.stealthState === 'alert'
+                      ? 'حذر'
+                      : 'اشتباك'}
+                </span>
+              )}
+            </div>
+          )}
+          {snapshot.playHud.nearbyGateSectorId && snapshot.playHud.nearbyGateLabelAr && snapshot.playHud.health > 0 && (
+            <button
+              type="button"
+              onClick={() => managerRef.current?.travelNearbyGate()}
+              className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 pointer-events-auto px-4 py-1.5 rounded-full bg-sky-500 hover:bg-sky-400 text-[#0c0f14] text-xs font-extrabold shadow-xl cursor-pointer border border-sky-200/60"
+            >
+              انتقال: {snapshot.playHud.nearbyGateLabelAr}
+            </button>
+          )}
           {snapshot.playHud.inCover && (
             <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3 py-1 rounded-full bg-sky-500/85 text-[#0c0f14] text-[10px] font-extrabold shadow-lg">
-              {snapshot.playHud.coverPeeking ? 'إطلاق من الغطاء' : 'محتمي بالغطاء'}
+              {snapshot.playHud.coverPeeking
+                ? 'إطلاق من الغطاء'
+                : snapshot.playHud.coverPeekSide === 'left'
+                  ? 'إطلال يسار الغطاء'
+                  : snapshot.playHud.coverPeekSide === 'right'
+                    ? 'إطلال يمين الغطاء'
+                    : 'محتمي بالغطاء'}
             </div>
           )}
           {snapshot.playHud.cqcPrompt && !snapshot.playHud.inCover && snapshot.playHud.health > 0 && (
@@ -840,11 +877,17 @@ export default function App() {
         <WorldSelectorModal
           open={worldsOpen}
           activeWorldId={(snapshot.playHud.activeWorldId as WorldId) || 'training_arena'}
+          activeSectorId={snapshot.playHud.activeSectorId}
           loading={Boolean(snapshot.playHud.worldLoading)}
           onSelectWorld={(id) => {
             setWorldsOpen(false);
             if (snapshot.mode !== 'play') managerRef.current?.setMode('play');
             void managerRef.current?.loadWorld(id);
+          }}
+          onSelectSector={(sid) => {
+            setWorldsOpen(false);
+            if (snapshot.mode !== 'play') managerRef.current?.setMode('play');
+            void managerRef.current?.enterSector(sid);
           }}
           onClose={() => setWorldsOpen(false)}
         />

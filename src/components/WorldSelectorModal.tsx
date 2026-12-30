@@ -1,20 +1,25 @@
 import React from 'react';
-import { Globe2, Loader2, MapPin, X } from 'lucide-react';
+import { Compass, Globe2, Loader2, MapPin, X } from 'lucide-react';
 import { WORLD_CATALOG, WORLD_ORDER, type WorldId } from '../three/worldManager';
+import { OPEN_WORLD_SECTORS, SECTOR_ORDER, type SectorId } from '../three/openWorldSystem';
 
 interface WorldSelectorModalProps {
   open: boolean;
   activeWorldId: WorldId;
+  activeSectorId?: string;
   loading: boolean;
   onSelectWorld: (id: WorldId) => void;
+  onSelectSector?: (id: SectorId) => void;
   onClose: () => void;
 }
 
 export const WorldSelectorModal: React.FC<WorldSelectorModalProps> = ({
   open,
   activeWorldId,
+  activeSectorId,
   loading,
   onSelectWorld,
+  onSelectSector,
   onClose,
 }) => {
   if (!open) return null;
@@ -34,9 +39,9 @@ export const WorldSelectorModal: React.FC<WorldSelectorModalProps> = ({
           <div className="flex items-center gap-2">
             <Globe2 className="w-5 h-5 text-amber-400" />
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-white">اختيار عالم اللعب</h2>
+              <h2 className="text-sm sm:text-base font-bold text-white">اختيار عالم اللعب وقطاعات العالم المفتوح</h2>
               <p className="text-[11px] text-slate-400">
-                بيئات ثلاثية الأبعاد حقيقية محمّلة عند الطلب لتسريع الأداء على الهاتف
+                قطاعات مترابطة ببوابات انتقال فعلية وبراميل وقود قابلة للتفجير وتسلّل تكتيكي
               </p>
             </div>
           </div>
@@ -49,6 +54,38 @@ export const WorldSelectorModal: React.FC<WorldSelectorModalProps> = ({
             <span>عودة</span>
           </button>
         </div>
+
+        {/* Interconnected Open-World Sectors Bar */}
+        {onSelectSector && (
+          <div className="px-3 sm:px-4 pt-3 pb-2 border-b border-white/10 bg-[#111622]">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-300 mb-2">
+              <Compass className="w-3.5 h-3.5" />
+              <span>قطاعات العالم المفتوح المترابطة</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {SECTOR_ORDER.map((sid) => {
+                const sec = OPEN_WORLD_SECTORS[sid];
+                const isCur = activeSectorId === sid;
+                return (
+                  <button
+                    key={sid}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => onSelectSector(sid)}
+                    className={`rounded-lg px-2 py-2 text-right border transition-colors cursor-pointer disabled:opacity-50 ${
+                      isCur
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-100'
+                        : 'bg-[#171f2e] border-white/12 hover:border-sky-400/60 text-slate-200'
+                    }`}
+                  >
+                    <div className="text-[11px] font-extrabold truncate">{sec.nameAr}</div>
+                    <div className="text-[9.5px] text-slate-400 truncate mt-0.5">{sec.zoneTypeAr}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* World Cards Grid */}
         <div className="p-3 sm:p-4 overflow-y-auto studio-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">

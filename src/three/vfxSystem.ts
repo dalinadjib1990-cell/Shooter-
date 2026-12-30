@@ -31,6 +31,7 @@ interface ShellCasing {
   rotVel: THREE.Vector3;
   life: number;
   maxLife: number;
+  bounced: boolean;
 }
 
 const _tmpVec = new THREE.Vector3();
@@ -53,11 +54,22 @@ export class ShooterVFXSystem {
   private readonly tracers: TracerBeam[] = [];
   private readonly rings: ShockRing[] = [];
   private readonly shells: ShellCasing[] = [];
+  private readonly bulletHoles: THREE.Mesh[] = [];
 
   private readonly sparkGeo = new THREE.BoxGeometry(0.032, 0.032, 0.09);
   private readonly tracerGeo = new THREE.CylinderGeometry(0.016, 0.016, 1.5, 6);
   private readonly ringGeo = new THREE.RingGeometry(0.24, 0.34, 28);
   private readonly shellGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.055, 6);
+  private readonly bulletHoleGeo = new THREE.CircleGeometry(0.048, 8);
+  private readonly bulletHoleMat = new THREE.MeshBasicMaterial({
+    color: 0x0b0c0e,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   private readonly shellMat = new THREE.MeshStandardMaterial({
     color: 0xd4a64a,
     metalness: 0.85,
@@ -65,6 +77,7 @@ export class ShooterVFXSystem {
   });
 
   public intensity = 1.0;
+  public onShellBounce?: () => void;
 
   constructor() {
     this.group.name = 'VFXSystem';
@@ -264,12 +277,42 @@ export class ShooterVFXSystem {
       (Math.random() - 0.5) * 20,
       (Math.random() - 0.5) * 20,
     );
-    this.shells.push({ mesh, vel, rotVel, life: 1.45, maxLife: 1.45 });
+    this.shells.push({ mesh, vel, rotVel, life: 1.45, maxLife: 1.45, bounced: false });
   }
 
   /** Subtle warm concrete/sandbag dust spark burst when enemy bullets hit cover */
   public spawnCoverDust(point: THREE.Vector3): void {
     this.spawnImpactSparks(point, 0xd8c39a, 7);
+  }
+
+  /** Pooled bullet hole decal stamped flush against cover/walls (capped at 48 for mobile FPS) */
+  public spawnBulletHole(point: THREE.Vector3, normal: THREE.Vector3): void {
+    if (this.bulletHoles.length >= 48) {
+      const oldest = this.bulletHoles.shift();
+      if (oldest) this.group.remove(oldest);
+    }
+    const decal = new THREE.Mesh(this.bulletHoleGeo, this.bulletHoleMat);
+    decal.position.copy(point).addScaledVector(normal, 0.014);
+    _quat.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    decal.quaternion.copy(_quat);
+    decal.scale.setScalar(0.85 + Math.random() * 0.45);
+    this.group.add(decal);
+    this.bulletHoles.push(decal);
+  }
+
+  /** Dramatic barrel/grenade explosion burst with shockwave, fireball sparks, and dust ring */
+  public spawnExplosion(point: THREE.Vector3, radius = 4.6): void {
+    this.spawnShockwave(point, 0xff5a1f, radius * 1.15);
+    this.spawnShockwave(point, 0xfbbf24, radius * 0.65);
+    this.spawnImpactSparks(point, 0xff7a1a, 26);
+    this.spawnImpactSparks(point, 0xfef08a, 14);
+  }
+
+  public clearBulletHoles(): void {
+    for (const h of this.bulletHoles) {
+      this.group.remove(h);
+    }
+    this.bulletHoles.length = 0;
   }
 
   public update(dt: number): void {
@@ -370,6 +413,10 @@ export class ShooterVFXSystem {
       sh.mesh.rotation.z += sh.rotVel.z * dt;
       if (sh.mesh.position.y < 0.016) {
         sh.mesh.position.y = 0.016;
+        if (!sh.bounced && sh.vel.y < -0.8) {
+          sh.bounced = true;
+          this.onShellBounce?.();
+        }
         sh.vel.y *= -0.38;
         sh.vel.x *= 0.55;
         sh.vel.z *= 0.55;
@@ -402,11 +449,15 @@ export class ShooterVFXSystem {
     });
     this.shells.length = 0;
 
+    this.clearBulletHoles();
+
     this.sparkGeo.dispose();
     this.tracerGeo.dispose();
     this.ringGeo.dispose();
     this.shellGeo.dispose();
     this.shellMat.dispose();
+    this.bulletHoleGeo.dispose();
+    this.bulletHoleMat.dispose();
     this.glowTex.dispose();
     this.muzzleCone.geometry.dispose();
     (this.muzzleCone.material as THREE.Material).dispose();

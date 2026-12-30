@@ -383,6 +383,16 @@ export interface PlayHudState {
   bossNameAr?: string;
   bossHealth?: number;
   bossMaxHealth?: number;
+  // Full Tactical FSM, Peek, Stealth & Interconnected Open-World Sectors
+  heroFsmState?: string;
+  coverPeekSide?: 'left' | 'right' | 'center' | 'none';
+  stealthState?: 'hidden' | 'alert' | 'combat';
+  activeSectorId?: string;
+  activeSectorNameAr?: string;
+  sectorPrimaryObjAr?: string;
+  sectorSideObjAr?: string;
+  nearbyGateLabelAr?: string;
+  nearbyGateSectorId?: string;
 }
 
 export interface PoseReport {

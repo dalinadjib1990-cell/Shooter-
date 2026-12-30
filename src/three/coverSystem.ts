@@ -11,8 +11,13 @@ export interface CoverNode {
   tangent: THREE.Vector3;
   /** Safe lateral half-width the player can slide along inside cover */
   halfWidth: number;
-  /** Obstacle height in meters (<= 1.45 allows peeking/shooting over top!) */
+  /** Obstacle height in meters (<= 1.48 allows peeking/shooting over top AND vaulting!) */
   height: number;
+  /** True when cover height allows shooting over top & parkour vaulting */
+  isLowCover: boolean;
+  /** World-space peek positions just past the left & right edges */
+  leftPeekPos: THREE.Vector3;
+  rightPeekPos: THREE.Vector3;
   kind: 'sandbag' | 'wall' | 'barrier' | 'vehicle';
   /** Optional world collider box that this node hugs */
   collider?: THREE.Box3;
@@ -32,20 +37,51 @@ export function buildCoverNodes(
 ): CoverNode[] {
   const nodes: CoverNode[] = [];
 
+  const pushNode = (
+    id: string,
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+    tangent: THREE.Vector3,
+    halfWidth: number,
+    height: number,
+    kind: CoverNode['kind'],
+    collider?: THREE.Box3,
+  ) => {
+    const tooClose = nodes.some(
+      (n) => n.position.distanceTo(pos) < 1.25 && n.normal.dot(normal) > 0.7,
+    );
+    if (tooClose) return;
+    const peekOut = halfWidth + 0.42;
+    const leftPeekPos = pos.clone().addScaledVector(tangent, -peekOut);
+    const rightPeekPos = pos.clone().addScaledVector(tangent, peekOut);
+    nodes.push({
+      id,
+      position: pos,
+      normal,
+      tangent,
+      halfWidth,
+      height,
+      isLowCover: height <= 1.48,
+      leftPeekPos,
+      rightPeekPos,
+      kind,
+      collider,
+    });
+  };
+
   for (let i = 0; i < missionHints.length; i++) {
     const h = missionHints[i];
     const normal = new THREE.Vector3(h.normalX, 0, h.normalZ).normalize();
     const tangent = new THREE.Vector3(-normal.z, 0, normal.x).normalize();
-    const pos = new THREE.Vector3(h.x, 0, h.z).addScaledVector(normal, 0.78);
-    nodes.push({
-      id: `mcover_${i}`,
-      position: pos,
-      normal,
-      tangent,
-      halfWidth: Math.max(0.75, h.width * 0.42),
-      height: h.height,
-      kind: h.kind,
-    });
+    const hw = Math.max(0.75, h.width * 0.42);
+    // Player side cover node
+    const frontPos = new THREE.Vector3(h.x, 0, h.z).addScaledVector(normal, 0.76);
+    pushNode(`mcover_${i}`, frontPos, normal, tangent, hw, h.height, h.kind);
+    // Opposite enemy side cover node so enemies can also shelter behind the exact same barrier!
+    const backNormal = normal.clone().negate();
+    const backTangent = tangent.clone().negate();
+    const backPos = new THREE.Vector3(h.x, 0, h.z).addScaledVector(backNormal, 0.76);
+    pushNode(`mcover_${i}_b`, backPos, backNormal, backTangent, hw, h.height, h.kind);
   }
 
   for (let i = 0; i < colliders.length; i++) {
@@ -55,29 +91,59 @@ export function buildCoverNodes(
     // Skip huge perimeter towers or tiny ground clutter
     if (_tmpSize.x < 1.1 && _tmpSize.z < 1.1) continue;
     if (_tmpSize.x > 12 || _tmpSize.z > 12) continue;
-    if (_tmpSize.y < 0.75) continue;
+    if (_tmpSize.y < 0.72) continue;
 
-    // Place a tactical cover node on the -Z face (facing player's forward sector)
-    const alongX = _tmpSize.x >= _tmpSize.z;
-    const halfWidth = Math.max(0.65, Math.min(2.2, (alongX ? _tmpSize.x : _tmpSize.z) * 0.42));
-    const normal = new THREE.Vector3(0, 0, -1);
-    const tangent = new THREE.Vector3(1, 0, 0);
-    const pos = new THREE.Vector3(_tmpCenter.x, 0, box.min.z - 0.62);
+    const kind: CoverNode['kind'] = _tmpSize.y > 1.7 ? 'vehicle' : 'wall';
+    const clampedH = Math.min(2.2, _tmpSize.y);
+    const pad = 0.62;
 
-    // Avoid duplicates right on top of curated mission nodes
-    const tooClose = nodes.some((n) => n.position.distanceTo(pos) < 1.55);
-    if (tooClose) continue;
-
-    nodes.push({
-      id: `acover_${i}`,
-      position: pos,
-      normal,
-      tangent,
-      halfWidth,
-      height: Math.min(2.2, _tmpSize.y),
-      kind: _tmpSize.y > 1.7 ? 'vehicle' : 'wall',
-      collider: box,
-    });
+    // Generate smart cover nodes on ALL valid faces (front/back & sides if wide enough)
+    if (_tmpSize.x >= 1.25) {
+      const hwX = Math.max(0.65, Math.min(2.2, _tmpSize.x * 0.42));
+      pushNode(
+        `acover_${i}_nz`,
+        new THREE.Vector3(_tmpCenter.x, 0, box.min.z - pad),
+        new THREE.Vector3(0, 0, -1),
+        new THREE.Vector3(1, 0, 0),
+        hwX,
+        clampedH,
+        kind,
+        box,
+      );
+      pushNode(
+        `acover_${i}_pz`,
+        new THREE.Vector3(_tmpCenter.x, 0, box.max.z + pad),
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(-1, 0, 0),
+        hwX,
+        clampedH,
+        kind,
+        box,
+      );
+    }
+    if (_tmpSize.z >= 1.55) {
+      const hwZ = Math.max(0.65, Math.min(2.2, _tmpSize.z * 0.42));
+      pushNode(
+        `acover_${i}_nx`,
+        new THREE.Vector3(box.min.x - pad, 0, _tmpCenter.z),
+        new THREE.Vector3(-1, 0, 0),
+        new THREE.Vector3(0, 0, -1),
+        hwZ,
+        clampedH,
+        kind,
+        box,
+      );
+      pushNode(
+        `acover_${i}_px`,
+        new THREE.Vector3(box.max.x + pad, 0, _tmpCenter.z),
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(0, 0, 1),
+        hwZ,
+        clampedH,
+        kind,
+        box,
+      );
+    }
   }
 
   return nodes;
@@ -221,4 +287,109 @@ export function isShotBlockedByCover(
   if (len < 0.4) return false;
   const dot = (toShooterX / len) * cover.normal.x + (toShooterZ / len) * cover.normal.z;
   return dot < -0.15;
+}
+
+/**
+ * Finds the best tactical cover node for an enemy facing `threatPos`.
+ * Strictly selects nodes whose normal points AWAY from the threat (so cover shields the enemy!).
+ */
+export function findEnemyCoverNode(
+  nodes: CoverNode[],
+  enemyPos: THREE.Vector3,
+  threatPos: THREE.Vector3,
+  maxDist = 11.5,
+): CoverNode | null {
+  let best: CoverNode | null = null;
+  let bestScore = -Infinity;
+  for (const n of nodes) {
+    const distE = Math.hypot(n.position.x - enemyPos.x, n.position.z - enemyPos.z);
+    if (distE > maxDist) continue;
+    const tx = threatPos.x - n.position.x;
+    const tz = threatPos.z - n.position.z;
+    const tLen = Math.hypot(tx, tz);
+    if (tLen < 3.5 || tLen > 24.0) continue;
+    // Good enemy cover has its normal pointing opposite the player/threat!
+    const protection = -((tx / tLen) * n.normal.x + (tz / tLen) * n.normal.z);
+    if (protection < 0.35) continue;
+    const score = protection * 3.0 - distE * 0.25 + (n.isLowCover ? 0.5 : 0.2);
+    if (score > bestScore) {
+      bestScore = score;
+      best = n;
+    }
+  }
+  return best;
+}
+
+/** Builds a realistic 3-part destructible tactical fuel barrel with hazard stripe */
+export function buildFuelBarrelMesh(x: number, z: number): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.userData.fuelBarrel = true;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.48, metalness: 0.52 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.36, metalness: 0.78 });
+  const hazardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.15 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.92, 16), bodyMat);
+  body.position.y = 0.46;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.326, 0.326, 0.16, 16), hazardMat);
+  stripe.position.y = 0.56;
+  g.add(stripe);
+
+  const rimGeo = new THREE.TorusGeometry(0.32, 0.025, 8, 16);
+  rimGeo.rotateX(Math.PI / 2);
+  const topRim = new THREE.Mesh(rimGeo, rimMat);
+  topRim.position.y = 0.91;
+  g.add(topRim);
+
+  const midRim = new THREE.Mesh(rimGeo, rimMat);
+  midRim.position.y = 0.32;
+  g.add(midRim);
+
+  const botRim = new THREE.Mesh(rimGeo, rimMat);
+  botRim.position.y = 0.04;
+  g.add(botRim);
+
+  return g;
+}
+
+/** Builds a glowing open-world sector travel gate beacon sitting flush on y = 0 */
+export function buildSectorGateMesh(x: number, z: number, colorHex: number): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+
+  const ringGeo = new THREE.RingGeometry(1.15, 1.48, 28);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.y = 0.045;
+  g.add(ring);
+
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.4, metalness: 0.72 });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
+  const pGeo = new THREE.CylinderGeometry(0.08, 0.11, 2.4, 8);
+  [-1.35, 1.35].forEach((ox) => {
+    const p = new THREE.Mesh(pGeo, pillarMat);
+    p.position.set(ox, 1.2, 0);
+    g.add(p);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.28, 0.16), beaconMat);
+    tip.position.set(ox, 2.48, 0);
+    g.add(tip);
+  });
+
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.14, 0.14), beaconMat);
+  bar.position.y = 2.48;
+  g.add(bar);
+
+  return g;
 }

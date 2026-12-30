@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { findEnemyCoverNode, type CoverNode } from './coverSystem';
 import { autoRigCharacterModel } from './poseAutoRigger';
 
 export type EnemyArchetypeId = 'swat' | 'riot' | 'space_marine' | 'female_scifi' | 'sniper' | 'robot';
@@ -178,6 +179,10 @@ export const ENEMY_ARCHETYPE_ORDER: EnemyArchetypeId[] = [
 const _losRay = new THREE.Ray();
 const _losDir = new THREE.Vector3();
 const _losHit = new THREE.Vector3();
+const _eyeFrom = new THREE.Vector3();
+const _eyeTo = new THREE.Vector3();
+const _spreadVec = new THREE.Vector3();
+const _shotTo = new THREE.Vector3();
 
 /** Returns true if straight line from A to B is unobstructed by any solid collider Box3 */
 export function hasLineOfSight(from: THREE.Vector3, to: THREE.Vector3, colliders: THREE.Box3[]): boolean {
@@ -251,6 +256,10 @@ export interface EnemyInstance {
   tactic?: 'cover' | 'flank' | 'suppress' | 'rush';
   isBoss?: boolean;
   bossNameAr?: string;
+  alerted: boolean;
+  assignedCover: CoverNode | null;
+  inCover: boolean;
+  coverRepickTimer: number;
 }
 
 const _e = new THREE.Euler();
@@ -954,6 +963,10 @@ export class EnemyManager {
       tactic: opts?.tactic ?? (finalRole === 'melee' ? 'rush' : 'cover'),
       isBoss,
       bossNameAr: opts?.bossNameAr,
+      alerted: isBoss,
+      assignedCover: null,
+      inCover: false,
+      coverRepickTimer: Math.random() * 1.2,
     };
 
     this.enemies.push(enemy);
@@ -968,6 +981,24 @@ export class EnemyManager {
       health: boss.health,
       maxHealth: boss.maxHealth,
     };
+  }
+
+  /** Alerts enemies inside hearing radius when player fires or triggers an explosion */
+  public alertNearby(origin: THREE.Vector3, radius = 18): void {
+    for (const e of this.enemies) {
+      if (!e.alive || e.alerted) continue;
+      if (e.group.position.distanceTo(origin) <= radius) {
+        e.alerted = true;
+      }
+    }
+  }
+
+  public getStealthState(): 'hidden' | 'alert' | 'combat' {
+    const alive = this.enemies.filter((e) => e.alive);
+    if (alive.length === 0) return 'hidden';
+    if (alive.some((e) => e.alerted)) return 'combat';
+    if (alive.some((e) => e.state === 'patrol')) return 'alert';
+    return 'hidden';
   }
 
   public async spawnWaveDefault(spawnPoints?: THREE.Vector3[]): Promise<void> {
@@ -1036,7 +1067,8 @@ export class EnemyManager {
       return true;
     }
 
-    // Brief hit reaction stagger
+    // Brief hit reaction stagger & immediately alert enemy on taking damage!
+    enemy.alerted = true;
     enemy.state = 'hit';
     enemy.staggerTimer = 0.36;
     this.playClip(enemy, 'hit', 0.06);
@@ -1049,6 +1081,8 @@ export class EnemyManager {
     cameraPos: THREE.Vector3,
     colliders: THREE.Box3[] = [],
     arenaRadius = 18.2,
+    coverNodes: CoverNode[] = [],
+    playerCrouching = false,
   ): void {
     // Limit simultaneous active attackers so enemies NEVER dogpile at the exact same instant
     const MAX_ATTACKERS = 2;
@@ -1148,9 +1182,28 @@ export class EnemyManager {
         e.group.position.z += nz * speed * dt;
       };
 
-      // --- Patrol / Idle when player is out of detection range ---
-      if (dist > e.spec.detectRange) {
+      // --- Stealth / Vision Cone Detection (crouching reduces detection range cleanly!) ---
+      const effectiveDetect = e.alerted
+        ? e.spec.detectRange * 1.4
+        : playerCrouching
+          ? e.spec.detectRange * 0.52
+          : e.spec.detectRange;
+      if (!e.alerted && dist <= effectiveDetect) {
+        const fwdX = Math.sin(e.yaw);
+        const fwdZ = Math.cos(e.yaw);
+        const dirToPlayerDot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
+        if (dist < (playerCrouching ? 4.5 : 8.5) || dirToPlayerDot > 0.25) {
+          _eyeFrom.set(e.group.position.x, 1.4, e.group.position.z);
+          _eyeTo.set(playerPos.x, playerCrouching ? 0.95 : 1.25, playerPos.z);
+          if (hasLineOfSight(_eyeFrom, _eyeTo, colliders)) {
+            e.alerted = true;
+          }
+        }
+      }
+
+      if (!e.alerted || dist > effectiveDetect) {
         e.stateTimer -= dt;
+        e.inCover = false;
         if (e.state === 'idle' || e.stateTimer <= 0) {
           if (Math.random() < 0.5) {
             e.state = 'idle';
@@ -1188,10 +1241,25 @@ export class EnemyManager {
       const nx = dist > 0.01 ? dx / dist : 0;
       const nz = dist > 0.01 ? dz / dist : 1;
       rotateToward(targetYaw, 8.5);
+      e.coverRepickTimer -= dt;
 
       if (e.role === 'armed') {
+        // Dynamic Close-Combat Switch: armed soldier throws punch/kick when player rushes in!
+        if (dist < 2.25 && e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
+          activeAttackers += 1;
+          e.state = 'melee_attack';
+          e.inCover = false;
+          e.meleeStep = (e.meleeStep + 1) % 2;
+          this.playClip(e, e.meleeStep === 0 ? 'punch' : 'kick', 0.07);
+          e.attackCooldown = 1.05;
+          this.onEnemyMeleeHit?.(Math.max(8, e.spec.damage), e.group.position.clone());
+          continue;
+        }
+
         if (e.state === 'reload') {
           e.stateTimer -= dt;
+          // Duck lower visually behind cover while reloading
+          e.modelRoot.position.y = THREE.MathUtils.damp(e.modelRoot.position.y, e.inCover ? -0.28 : 0, 10, dt);
           if (e.stateTimer <= 0) {
             e.ammo = e.spec.magSize;
             e.state = 'aim';
@@ -1199,6 +1267,7 @@ export class EnemyManager {
           }
           continue;
         }
+        e.modelRoot.position.y = THREE.MathUtils.damp(e.modelRoot.position.y, 0, 10, dt);
 
         if (e.ammo <= 0) {
           e.state = 'reload';
@@ -1207,11 +1276,36 @@ export class EnemyManager {
           continue;
         }
 
-        const eyeFrom = e.group.position.clone().add(new THREE.Vector3(0, 1.4, 0));
-        const eyeTo = playerPos.clone().add(new THREE.Vector3(0, 1.25, 0));
-        const canSeePlayer = hasLineOfSight(eyeFrom, eyeTo, colliders);
+        // Intelligent Cover-Seeking for 'cover' & low-HP armed soldiers
+        const wantsCover =
+          !e.isBoss &&
+          coverNodes.length > 0 &&
+          (e.tactic === 'cover' || e.health < e.maxHealth * 0.45);
+        if (wantsCover && (!e.assignedCover || e.coverRepickTimer <= 0)) {
+          e.assignedCover = findEnemyCoverNode(coverNodes, e.group.position, playerPos, 11.5);
+          e.coverRepickTimer = 4.2 + Math.random() * 2.5;
+        }
 
-        if (!canSeePlayer) {
+        _eyeFrom.set(e.group.position.x, 1.4, e.group.position.z);
+        _eyeTo.set(playerPos.x, playerCrouching ? 0.95 : 1.25, playerPos.z);
+        const canSeePlayer = hasLineOfSight(_eyeFrom, _eyeTo, colliders);
+
+        if (wantsCover && e.assignedCover) {
+          const cx = e.assignedCover.position.x - e.group.position.x;
+          const cz = e.assignedCover.position.z - e.group.position.z;
+          const cDist = Math.hypot(cx, cz);
+          if (cDist > 0.72) {
+            e.inCover = false;
+            moveAlong(cx / cDist, cz / cDist, e.spec.moveSpeed * 1.15);
+            this.playClip(e, 'run');
+            continue;
+          }
+          e.inCover = true;
+        } else {
+          e.inCover = false;
+        }
+
+        if (!canSeePlayer && !e.inCover) {
           // Strafe sideways around obstacle until line-of-sight clears!
           const sideSign = e.id % 2 === 0 ? 1 : -1;
           moveAlong(-nz * sideSign * 0.8 + nx * 0.35, nx * sideSign * 0.8 + nz * 0.35, e.spec.moveSpeed * 0.88);
@@ -1224,21 +1318,22 @@ export class EnemyManager {
           if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS + 1) {
             activeAttackers += 1;
             e.attackCooldown = e.spec.fireInterval * 1.15;
-            const spread = new THREE.Vector3((Math.random() - 0.5) * 0.8, 0, (Math.random() - 0.5) * 0.8);
-            this.onEnemyShoot?.(eyeFrom, eyeTo.clone().add(spread), e.spec.damage, e.spec.isRobot);
+            _spreadVec.set((Math.random() - 0.5) * 0.8, 0, (Math.random() - 0.5) * 0.8);
+            _shotTo.copy(_eyeTo).add(_spreadVec);
+            this.onEnemyShoot?.(_eyeFrom.clone(), _shotTo.clone(), e.spec.damage, e.spec.isRobot);
           }
-        } else if (dist > e.spec.preferredRange + 2.2) {
+        } else if (!e.inCover && dist > e.spec.preferredRange + 2.2) {
           // Advance toward shooting range
           e.state = 'chase';
           const spd = dist > e.spec.preferredRange + 6 ? e.spec.moveSpeed * 1.3 : e.spec.moveSpeed;
           moveAlong(nx, nz, spd);
           this.playClip(e, dist > e.spec.preferredRange + 6 ? 'run' : 'walk');
-        } else if (dist < (e.archetype === 'sniper' ? 7.0 : 4.5)) {
+        } else if (!e.inCover && dist < (e.archetype === 'sniper' ? 7.0 : 4.5)) {
           // Backpedal slightly to maintain safe firing distance
           moveAlong(-nx, -nz, e.spec.moveSpeed * 0.65);
           this.playClip(e, 'strafe');
         } else {
-          // Hold firing stance or strafe subtly while obeying attack token limiter
+          // Hold firing stance (or peek out from cover!) while obeying attack token limiter
           const isSuppress = e.tactic === 'suppress' || e.isBoss;
           const cap = isSuppress ? MAX_ATTACKERS + 1 : MAX_ATTACKERS;
           if (e.attackCooldown <= 0 && activeAttackers < cap) {
@@ -1250,19 +1345,20 @@ export class EnemyManager {
               (isSuppress ? 0.68 : 0.9) *
               (0.9 + Math.random() * 0.3);
             this.playClip(e, 'fire', 0.06);
-            const from = eyeFrom;
             const spreadAmt = isSuppress ? e.spec.spread * 1.25 : e.spec.spread;
-            const spread = new THREE.Vector3(
+            _spreadVec.set(
               (Math.random() - 0.5) * spreadAmt,
               (Math.random() - 0.5) * (spreadAmt * 0.5),
               (Math.random() - 0.5) * spreadAmt,
             );
-            const to = eyeTo.clone().add(spread);
-            this.onEnemyShoot?.(from, to, e.spec.damage, e.spec.isRobot);
+            _shotTo.copy(_eyeTo).add(_spreadVec);
+            this.onEnemyShoot?.(_eyeFrom.clone(), _shotTo.clone(), e.spec.damage, e.spec.isRobot);
           } else {
             e.state = 'aim';
-            // Subtle cover-peek strafe sway so enemies aren't static statues
-            if (e.tactic === 'cover') {
+            // Subtle cover crouch / peek sway
+            if (e.inCover) {
+              e.modelRoot.position.y = THREE.MathUtils.damp(e.modelRoot.position.y, -0.22, 10, dt);
+            } else if (e.tactic === 'cover') {
               const sway = Math.sin(performance.now() * 0.0018 + e.id) > 0 ? 1 : -1;
               moveAlong(-nz * sway * 0.28, nx * sway * 0.28, e.spec.moveSpeed * 0.32);
             }

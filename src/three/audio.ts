@@ -27,6 +27,7 @@ const DEFAULT_AUDIO_URLS: Record<string, string> = {
   equip_draw: '/assets/aistudio/hide_0618bb5e.wav',
   gear_drag: '/assets/aistudio/magiaz-arrastando-428174_59d64387.mp3',
   shell_bounce: '/assets/aistudio/freesound_community-30-shell-bouncing-87453_30fd55f0.mp3',
+  shell_hit_ground: '/assets/aistudio/freesound_community-shell-hitting-ground-36-39821_8ac694c1.mp3',
   hit_impact: '/assets/aistudio/sfxmint-impact-gunshot-09_1a5855cf.wav',
   punch_whoosh_hit: '/assets/aistudio/khoamthanh-punch-sound-effect-7ehhx2evi5k-500092_10c6cbeb.mp3',
   punch_heavy: '/assets/aistudio/universfield-punch-06-635893_fad4a29d.mp3',
@@ -55,6 +56,7 @@ export class ShooterAudio {
   private sniperAlt = false;
   private rifleAlt = false;
   private shellTimer: number | null = null;
+  private lastShellDropMs = 0;
   private punchCursor = 0;
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmVolume = 0.16; // Low, subtle fight music by default (user requested "بصوت ليسا عالي جدا")
@@ -237,29 +239,43 @@ export class ShooterAudio {
     return this.playBuffer(buf, { volume });
   }
 
+  /** Plays the crisp user-uploaded brass shell hitting the ground MP3 with light throttling */
+  public playShellDrop(volume = 0.34): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const now = performance.now();
+    if (now - this.lastShellDropMs < 72) return;
+    this.lastShellDropMs = now;
+    this.ensureContext();
+    const rate = 0.93 + Math.random() * 0.16;
+    if (this.playAsset('shell_hit_ground', { volume, playbackRate: rate, fadeOut: 0.12 })) {
+      return;
+    }
+    const buf = this.decodedAssets.get('shell_bounce');
+    if (!buf) return;
+    const maxOff = Math.max(0, buf.duration - 1.2);
+    const randOff = maxOff > 0.2 ? 0.1 + Math.random() * Math.min(2.6, maxOff) : 0;
+    this.playBuffer(buf, {
+      offset: randOff,
+      duration: 0.72,
+      volume: volume * 0.85,
+      playbackRate: rate,
+      fadeOut: 0.2,
+    });
+  }
+
   private scheduleShellBounce(delayMs: number, volume: number): void {
     if (this.muted || typeof window === 'undefined') return;
-    if (!this.decodedAssets.has('shell_bounce')) return;
+    if (!this.decodedAssets.has('shell_hit_ground') && !this.decodedAssets.has('shell_bounce')) return;
     if (this.shellTimer !== null) {
       window.clearTimeout(this.shellTimer);
     }
     this.shellTimer = window.setTimeout(() => {
       this.shellTimer = null;
-      const buf = this.decodedAssets.get('shell_bounce');
-      if (!buf || this.muted) return;
-      const maxOff = Math.max(0, buf.duration - 1.2);
-      const randOff = maxOff > 0.2 ? 0.1 + Math.random() * Math.min(2.6, maxOff) : 0;
-      this.playBuffer(buf, {
-        offset: randOff,
-        duration: 0.78,
-        volume,
-        playbackRate: 0.94 + Math.random() * 0.14,
-        fadeOut: 0.22,
-      });
+      this.playShellDrop(volume);
     }, delayMs);
   }
 
-  public playShoot(weaponId: WeaponId = 'assault_rifle') {
+  public playShoot(weaponId: WeaponId = 'assault_rifle', skipShellTimer = false) {
     this.ensureContext();
     if (this.playCustom('fire', weaponId, 0.8)) return;
 
@@ -271,7 +287,7 @@ export class ShooterAudio {
         this.playAsset(primary, { volume: 0.88, playbackRate: 0.98 + Math.random() * 0.05 }) ||
         this.playAsset(fallback, { volume: 0.88 })
       ) {
-        this.scheduleShellBounce(420, 0.26);
+        if (!skipShellTimer) this.scheduleShellBounce(420, 0.34);
         return;
       }
     } else if (weaponId === 'shotgun') {
@@ -283,7 +299,7 @@ export class ShooterAudio {
         }) ||
         this.playAsset('heavy_fire', { volume: 0.9, playbackRate: 0.84 + Math.random() * 0.06, fadeOut: 0.2 })
       ) {
-        this.scheduleShellBounce(340, 0.24);
+        if (!skipShellTimer) this.scheduleShellBounce(340, 0.32);
         return;
       }
     } else if (weaponId === 'pistol') {
@@ -295,6 +311,7 @@ export class ShooterAudio {
           fadeOut: 0.14,
         })
       ) {
+        if (!skipShellTimer) this.scheduleShellBounce(280, 0.26);
         return;
       }
     } else if (weaponId === 'smg') {
@@ -312,7 +329,7 @@ export class ShooterAudio {
             fadeOut: 0.06,
           })
         ) {
-          this.scheduleShellBounce(210, 0.16);
+          if (!skipShellTimer) this.scheduleShellBounce(210, 0.24);
           return;
         }
       }
@@ -326,7 +343,7 @@ export class ShooterAudio {
         }) ||
         this.playAsset('rifle_fire', { volume: 0.62, playbackRate: 1.24 + Math.random() * 0.1, duration: 0.32, fadeOut: 0.08 })
       ) {
-        this.scheduleShellBounce(210, 0.16);
+        if (!skipShellTimer) this.scheduleShellBounce(210, 0.24);
         return;
       }
     } else if (weaponId === 'bullpup') {
@@ -339,7 +356,7 @@ export class ShooterAudio {
         }) ||
         this.playAsset('rifle_gunshot', { volume: 0.8, playbackRate: 1.06 + Math.random() * 0.06, fadeOut: 0.12 })
       ) {
-        this.scheduleShellBounce(230, 0.18);
+        if (!skipShellTimer) this.scheduleShellBounce(230, 0.26);
         return;
       }
     } else {
@@ -360,7 +377,7 @@ export class ShooterAudio {
           fadeOut: 0.12,
         })
       ) {
-        this.scheduleShellBounce(250, 0.2);
+        if (!skipShellTimer) this.scheduleShellBounce(250, 0.28);
         return;
       }
     }
@@ -841,6 +858,70 @@ export class ShooterAudio {
     g.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.04);
+  }
+
+  public playFootstep(surface: 'sand' | 'asphalt' | 'grass' | 'gravel' = 'sand', intensity = 0.65): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = surface === 'asphalt' ? 'bandpass' : 'lowpass';
+    const baseFreq =
+      surface === 'asphalt'
+        ? 540
+        : surface === 'gravel'
+          ? 1450
+          : surface === 'grass'
+            ? 920
+            : 680;
+    filter.frequency.setValueAtTime(baseFreq * (0.88 + Math.random() * 0.24), now);
+    filter.Q.value = surface === 'asphalt' ? 1.8 : 0.9;
+
+    const gain = ctx.createGain();
+    const peak = Math.min(0.18, 0.065 + intensity * 0.09);
+    gain.gain.setValueAtTime(0.004, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now, Math.random() * 0.2, 0.11);
+  }
+
+  public playBarrelExplosion(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    og.gain.setValueAtTime(0.42, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(og);
+    og.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(980, now);
+    lp.frequency.exponentialRampToValueAtTime(160, now + 0.48);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.32, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.52);
   }
 
   public playJump() {
