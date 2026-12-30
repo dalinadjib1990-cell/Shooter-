@@ -18,6 +18,10 @@ export interface AttachedWeaponRig {
   /** Connects long-gun barrel strictly from RightHand grip -> LeftHand foregrip with optics UP! */
   alignWeaponToBothHands: (weight: number) => void;
   resetAimAlignment: () => void;
+  /** Moves the held gun so its grip sits at `grip` with the barrel along `dir` */
+  placeFirearm: (grip: THREE.Vector3, dir: THREE.Vector3, weight: number) => void;
+  /** Returns the gun to its default seat in the right hand */
+  resetFirearmSeat: () => void;
   /** Returns active weapon's world barrel tip and normalized world forward vector. */
   getMuzzleWorldState: (outPos: THREE.Vector3, outDir: THREE.Vector3) => void;
   /** Returns active weapon's exact SupportHandAnchor world position (for LeftHandIK). */
@@ -612,6 +616,31 @@ export function attachDesertWarriorWeapons(
     firearmHandPivot.quaternion.copy(_baseQuat);
   };
 
+  const seatPosition = firearmHandPivot.position.clone();
+  // Centre of each model's pistol grip relative to its pivot, measured from the mesh: [up, forward] in metres
+  const PISTOL_GRIP: Partial<Record<WeaponId, [number, number]>> = {
+    assault_rifle: [-0.025, -0.005],
+    bullpup: [-0.04, 0.03],
+    sniper: [-0.015, 0.01],
+    shotgun: [-0.01, -0.01],
+    smg: [-0.035, -0.095],
+    pistol: [0, -0.015],
+  };
+  const resetFirearmSeat = (): void => {
+    firearmHandPivot.position.copy(seatPosition);
+  };
+  const placeFirearm = (grip: THREE.Vector3, dir: THREE.Vector3, weight: number): void => {
+    const [up, forward] = PISTOL_GRIP[activeWeaponId] ?? [0, 0];
+    const z = dir.clone().normalize();
+    const x = _worldUp.clone().cross(z).normalize();
+    const origin = grip.clone().addScaledVector(z.clone().cross(x), -up).addScaledVector(z, -forward);
+    firearmHandPivot.parent?.updateWorldMatrix(true, false);
+    const local = firearmHandPivot.parent?.worldToLocal(origin);
+    if (local) firearmHandPivot.position.lerpVectors(seatPosition, local, weight);
+    alignActiveWeaponToward(dir, 1);
+    firearmHandPivot.updateWorldMatrix(true, true);
+  };
+
   const alignWeaponToBothHands = (weight: number): void => {
     const w = THREE.MathUtils.clamp(weight, 0, 1);
     if (!leftHandBone || w <= 0.001) {
@@ -694,6 +723,8 @@ export function attachDesertWarriorWeapons(
     alignActiveWeaponToward,
     alignWeaponToBothHands,
     resetAimAlignment,
+    placeFirearm,
+    resetFirearmSeat,
     getMuzzleWorldState,
     getActiveSupportHandWorldPos,
     dispose,

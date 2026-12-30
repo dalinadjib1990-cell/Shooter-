@@ -33,6 +33,7 @@ import {
   type ArmBonesForIK,
 } from './weaponGripAndIK';
 import { buildForwardArmedClip } from './armedPoses';
+import { createWeaponHold } from './weaponHold';
 import { ShooterAudio } from './audio';
 import {
   resetRigToRestPose,
@@ -89,6 +90,7 @@ const _vecC = new THREE.Vector3();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _forward = new THREE.Vector3();
+const _aimDir = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -213,6 +215,10 @@ export class ShooterSceneManager {
   private actionLockTimer = 0;
   private swapAction: THREE.AnimationAction | null = null;
   private swapActionTimer = 0;
+  private weaponHold: ReturnType<typeof createWeaponHold> | null = null;
+  private weaponHoldModel: THREE.Object3D | null = null;
+  private holdWeight = 0;
+  private holdAim = 0;
   private readonly swapClips = new Map<string, THREE.AnimationClip>();
   private camShake = 0;
   private camOrbitYaw = Math.PI; // Behind player looking +Z
@@ -2836,36 +2842,61 @@ export class ShooterSceneManager {
       this.smoothRightGripWeight = THREE.MathUtils.lerp(this.smoothRightGripWeight, targetRightGrip, blendRate);
       this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
 
-      // Step 1: Orient weapon socket cleanly (aimed downrange on Aim/Fire/Pistol, or natural two-hand carry on Walk/Run)
-      if (isArmed && !inSwap && this.swapActionTimer <= 0) {
-        if (this.mode === 'play') {
-          if (this.isAimingWeapon() && !inReload) {
-            _forward
+      // Play mode: the gun is seated against the body and both arms are solved to it
+      const holding =
+        this.mode === 'play' &&
+        isArmed &&
+        !inSwap &&
+        this.swapActionTimer <= 0 &&
+        (this.activeClipId?.startsWith('armed_') || this.activeClipId === 'jump');
+      if (this.charModel && this.weaponHoldModel !== this.charModel) {
+        this.weaponHoldModel = this.charModel;
+        this.weaponHold = createWeaponHold(this.charModel);
+      }
+      // Ease in after a draw; let go at once so a holster or attack owns the arms
+      this.holdWeight = holding ? Math.min(1, this.holdWeight + dt * 8) : 0;
+      this.holdAim = THREE.MathUtils.damp(this.holdAim, this.isAimingWeapon() && !inReload ? 1 : 0, 14, dt);
+
+      if (holding && this.weaponHold) {
+        _forward
+          .set(Math.sin(this.playerYaw), -0.4, Math.cos(this.playerYaw))
+          .normalize()
+          .lerp(
+            _aimDir
               .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-              .normalize();
-          } else {
-            // Low ready: barrel ahead of the body, tipped down
-            _forward.set(Math.sin(this.playerYaw), -0.4, Math.cos(this.playerYaw)).normalize();
-          }
-          this.weaponRig.alignActiveWeaponToward(_forward, 1);
-        } else {
-          this.weaponRig.alignWeaponToBothHands(armedPoseActive && !isPistol ? 0.92 : 0);
-        }
+              .normalize(),
+            this.holdAim,
+          )
+          .normalize();
+        const rig = this.weaponRig;
+        this.weaponHold(
+          { placeGun: rig.placeFirearm, getSupportPos: rig.getActiveSupportHandWorldPos },
+          {
+            dir: _forward,
+            yaw: this.playerYaw,
+            aim: this.holdAim,
+            isPistol,
+            reload: inReload ? reloadProg : 0,
+            weight: this.holdWeight,
+          },
+        );
+      } else {
+        this.weaponRig.resetFirearmSeat();
+      }
+
+      // Studio showcase keeps the authored arms and only supports them with the left hand
+      if (this.mode !== 'play' && isArmed && !inSwap && this.swapActionTimer <= 0) {
+        this.weaponRig.alignWeaponToBothHands(armedPoseActive && !isPistol ? 0.92 : 0);
       }
 
       // Step 2: Analytical 2-bone LeftHandIK locking left PALM dead-center onto SupportHandAnchor!
       if (
+        this.mode !== 'play' &&
         this.armBonesIK &&
         this.smoothLeftIkWeight > 0.01 &&
         this.weaponRig.getActiveSupportHandWorldPos(this._supportAnchorPos)
       ) {
         this.weaponRig.getMuzzleWorldState(this._muzzleScratch, this._weaponFwdWorld);
-        if (inReload) {
-          // Left hand drops to the magazine and comes back
-          const reach = Math.sin(Math.PI * reloadProg);
-          this._supportAnchorPos.addScaledVector(this._weaponFwdWorld, -0.17 * reach);
-          this._supportAnchorPos.y -= 0.13 * reach;
-        }
         if (this.charWrapper) {
           this.charWrapper.getWorldDirection(this._charFwdWorld).normalize();
         } else {

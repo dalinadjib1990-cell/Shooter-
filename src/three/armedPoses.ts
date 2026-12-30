@@ -5,8 +5,8 @@ const boneOf = (track: THREE.KeyframeTrack) => track.name.split('.')[0];
 
 /**
  * Builds a weapon-holding clip: legs from `lower`, arms and torso from the forward-facing
- * `rifle_fire` clip. The Mixamo source aims ~20° (and walk_rifle ~70°) off the body's forward
- * axis, so the spine is turned until the right-hand -> left-hand line points straight ahead.
+ * `rifle_fire` clip. The Mixamo source stands turned far off the body's forward axis, so the
+ * spine is turned to a natural rifle stance (weaponHold then brings both hands to the gun).
  * `armDrop` (radians) lowers both arms from the shouldered aim into a low-ready carry.
  */
 export function buildForwardArmedClip(
@@ -52,12 +52,19 @@ export function buildForwardArmedClip(
     mixer.uncacheRoot(model);
   };
 
+  // Angle the torso like a rifle stance (support shoulder ~30° ahead) and keep the eyes where they were
+  const STANCE = 0.52;
+  let extra = 0;
   turn('mixamorigSpine', (root) => {
     const at = (name: string) =>
       root.worldToLocal(root.getObjectByName(name)?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3());
     const hands = at('mixamorigLeftHand').sub(at('mixamorigRightHand'));
-    return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.atan2(hands.x, hands.z));
+    const shoulders = at('mixamorigLeftArm').sub(at('mixamorigRightArm'));
+    const stance = Math.atan2(shoulders.z, shoulders.x) - STANCE;
+    extra = stance + Math.atan2(hands.x, hands.z);
+    return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), stance);
   });
+  turn('mixamorigNeck', () => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -extra));
 
   if (armDrop) {
     const lowered = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), armDrop);
