@@ -217,6 +217,9 @@ export async function buildBattlefieldLevel(
     asphaltCol,
     asphaltNrm,
     concreteTex,
+    barricadeCol,
+    barricadeNrm,
+    barricadeRough,
     crateTex,
     woodTex,
     rubbleTex,
@@ -226,6 +229,9 @@ export async function buildBattlefieldLevel(
     deps.loadTilingTexture('/models/worlds/urban_base/tex/asphalt_col.jpg', 3, maxAnisotropy, true),
     deps.loadTilingTexture('/models/worlds/urban_base/tex/asphalt_nrm.jpg', 3, maxAnisotropy, false),
     deps.loadTilingTexture('/models/worlds/ruins_valley/tex/concrete_old_col.jpg', 2, maxAnisotropy, true),
+    deps.loadTilingTexture('/models/worlds/battlefield/barricade_tex/albedo.jpg', 2, maxAnisotropy, true),
+    deps.loadTilingTexture('/models/worlds/battlefield/barricade_tex/normal.jpg', 2, maxAnisotropy, false),
+    deps.loadTilingTexture('/models/worlds/battlefield/barricade_tex/roughness.jpg', 2, maxAnisotropy, false),
     deps.loadTilingTexture('/models/worlds/battlefield/ruin/crate.jpg', 1, maxAnisotropy, true),
     deps.loadTilingTexture('/models/worlds/battlefield/ruin/wood_rotten_0003_01_preview.jpg', 1, maxAnisotropy, true),
     deps.loadTilingTexture('/models/worlds/ruins_valley/tex/rubble_col.jpg', 2, maxAnisotropy, true),
@@ -294,9 +300,12 @@ export async function buildBattlefieldLevel(
 
   // 4) Walkable Elevated Sniper Overlooks with Smooth Ramps (West & East high ground!)
   const platformMat = new THREE.MeshStandardMaterial({
-    map: concreteTex ?? undefined,
-    color: concreteTex ? 0xc2b7a3 : 0x6f675b,
-    roughness: 0.9,
+    map: barricadeCol ?? concreteTex ?? undefined,
+    normalMap: barricadeNrm ?? undefined,
+    roughnessMap: barricadeRough ?? undefined,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    color: barricadeCol ? 0xd6cab8 : concreteTex ? 0xc2b7a3 : 0x6f675b,
+    roughness: barricadeRough ? 1.0 : 0.9,
     metalness: 0.08,
   });
   const addOverlook = (cx: number, cz: number, w: number, d: number, h: number, rampDir: 'z-' | 'z+') => {

@@ -153,13 +153,54 @@ export function buildCoverNodes(
  * Builds crisp, low-poly ground-flush mission cover props (sandbag stacks, tactical concrete barriers)
  * so every mission has unmistakable Cover Fire positions with real Box3 collision!
  */
+let _coverTexLoader: THREE.TextureLoader | null = null;
+let _cachedWallMat: THREE.MeshStandardMaterial | null = null;
+let _cachedBarrelMat: THREE.MeshStandardMaterial | null = null;
+
+function getSharedBarricadeMat(): THREE.MeshStandardMaterial {
+  if (_cachedWallMat) return _cachedWallMat;
+  if (!_coverTexLoader) _coverTexLoader = new THREE.TextureLoader();
+  const base = '/models/worlds/battlefield/barricade_tex';
+  const albedo = _coverTexLoader.load(`${base}/albedo.jpg`);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = albedo.wrapT = THREE.RepeatWrapping;
+  const normal = _coverTexLoader.load(`${base}/normal.jpg`);
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  const rough = _coverTexLoader.load(`${base}/roughness.jpg`);
+  rough.wrapS = rough.wrapT = THREE.RepeatWrapping;
+  _cachedWallMat = new THREE.MeshStandardMaterial({
+    map: albedo,
+    normalMap: normal,
+    roughnessMap: rough,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    color: 0xd0c6b8,
+    roughness: 1.0,
+    metalness: 0.08,
+  });
+  return _cachedWallMat;
+}
+
+function getSharedFuelBarrelMat(): THREE.MeshStandardMaterial {
+  if (_cachedBarrelMat) return _cachedBarrelMat;
+  if (!_coverTexLoader) _coverTexLoader = new THREE.TextureLoader();
+  const tex = _coverTexLoader.load('/models/worlds/battlefield/ruin/flamable.jpg');
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _cachedBarrelMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    color: 0xf4e4df,
+    roughness: 0.52,
+    metalness: 0.46,
+  });
+  return _cachedBarrelMat;
+}
+
 export function buildMissionCoverMeshes(
   hints: MissionCoverHint[],
   targetGroup: THREE.Group,
 ): THREE.Box3[] {
   const boxes: THREE.Box3[] = [];
   const bagMat = new THREE.MeshStandardMaterial({ color: 0x9b8461, roughness: 0.94, metalness: 0.04 });
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.88, metalness: 0.1 });
+  const wallMat = getSharedBarricadeMat();
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.55, metalness: 0.25 });
   const vehMat = new THREE.MeshStandardMaterial({ color: 0x3b444f, roughness: 0.68, metalness: 0.42 });
 
@@ -326,7 +367,7 @@ export function buildFuelBarrelMesh(x: number, z: number): THREE.Group {
   g.position.set(x, 0, z);
   g.userData.fuelBarrel = true;
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.48, metalness: 0.52 });
+  const bodyMat = getSharedFuelBarrelMat();
   const rimMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.36, metalness: 0.78 });
   const hazardMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.15 });
 
