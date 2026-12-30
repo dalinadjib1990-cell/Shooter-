@@ -25,6 +25,41 @@ export interface CoverNode {
 
 const _tmpCenter = new THREE.Vector3();
 const _tmpSize = new THREE.Vector3();
+const _losDir = new THREE.Vector3();
+const _losHit = new THREE.Vector3();
+const _losRay = new THREE.Ray();
+
+/**
+ * Fast zero-allocation line-of-sight check against solid Box3 colliders.
+ * Prevents acquiring enemies through walls and prevents snapping into cover through obstacles.
+ */
+export function hasLineOfSight(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  colliders: THREE.Box3[],
+  minOccluderHeight = 0.85,
+  ignoreBox?: THREE.Box3,
+): boolean {
+  _losDir.copy(to).sub(from);
+  const maxDist = _losDir.length();
+  if (maxDist <= 0.2) return true;
+  _losDir.multiplyScalar(1 / maxDist);
+  _losRay.set(from, _losDir);
+
+  for (let i = 0; i < colliders.length; i++) {
+    const box = colliders[i];
+    if (box === ignoreBox) continue;
+    if (box.max.y < minOccluderHeight) continue;
+    const hit = _losRay.intersectBox(box, _losHit);
+    if (hit) {
+      const d = hit.distanceTo(from);
+      if (d > 0.18 && d < maxDist - 0.22) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 /**
  * Generates clean, playable Cover Nodes from:

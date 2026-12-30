@@ -386,6 +386,16 @@ export interface PlayHudState {
   // Full Tactical FSM, Peek, Stealth & Interconnected Open-World Sectors
   heroFsmState?: string;
   coverPeekSide?: 'left' | 'right' | 'center' | 'none';
+  isFiring?: boolean;
+  isReloading?: boolean;
+  isPeeking?: boolean;
+  lockedTarget?: {
+    id: string;
+    screenX: number;
+    screenY: number;
+    dist: number;
+    hpRatio: number;
+  } | null;
   stealthState?: 'hidden' | 'alert' | 'combat';
   activeSectorId?: string;
   activeSectorNameAr?: string;

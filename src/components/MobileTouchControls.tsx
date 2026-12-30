@@ -45,7 +45,7 @@ interface MobileTouchControlsProps {
   onPowerChargeRelease: () => void;
   onPowerChargeCancel: () => void;
   onGunplay: () => void;
-  onAim: (active: boolean) => void;
+  onToggleAim: () => void;
   onFireHold: (active: boolean) => void;
   onReload: () => void;
   onSwitchWeapon: () => void;
@@ -87,7 +87,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onPowerChargeRelease,
   onPowerChargeCancel,
   onGunplay,
-  onAim,
+  onToggleAim,
   onFireHold,
   onReload,
   onSwitchWeapon,
@@ -246,15 +246,16 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   const handleViserDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
-    if (isArmed) onAim(true);
+    // Persistent toggle in armed mode: tap ON -> release finger keeps aiming -> tap again OFF
+    if (isArmed) onToggleAim();
     else onDefensePress();
   };
 
   const handleViserUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     e.preventDefault();
-    if (isArmed) onAim(false);
-    else onDefenseRelease();
+    // Do NOT cancel aiming on pointer release in armed mode!
+    if (!isArmed) onDefenseRelease();
   };
 
   const powerChargePct = Math.round((hud.powerCharge ?? 0) * 100);
@@ -731,22 +732,23 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 type="button"
                 onPointerDown={handleViserDown}
                 onPointerUp={handleViserUp}
-                onPointerLeave={handleViserUp}
-                onPointerCancel={handleViserUp}
+                onPointerLeave={isArmed ? undefined : handleViserUp}
+                onPointerCancel={isArmed ? undefined : handleViserUp}
+                aria-pressed={isArmed ? hud.isAiming : undefined}
                 className={`${padBtn} w-18 h-13 sm:w-20 sm:h-14 rounded-2xl border-2 text-[10px] ${
                   isArmed
                     ? hud.isAiming
-                      ? 'bg-sky-500 border-white text-[#0c0f14]'
+                      ? 'bg-sky-500 border-white text-[#0c0f14] ring-2 ring-sky-200/80'
                       : 'bg-[rgba(10,14,22,0.72)] border-sky-400/75 text-sky-100'
                     : hud.isBlocking || hud.dodgeIFrame
                       ? 'bg-sky-500 border-white text-[#0c0f14]'
                       : 'bg-[rgba(10,14,22,0.72)] border-sky-400/75 text-sky-100'
                 }`}
-                aria-label={isArmed ? 'VISER تصويب' : 'VISER دفاع وتفادي'}
+                aria-label={isArmed ? (hud.isAiming ? 'إلغاء التصويب' : 'تفعيل التصويب') : 'VISER دفاع وتفادي'}
               >
                 {isArmed ? <Crosshair className="w-4 h-4 mb-0.5" /> : <Shield className="w-4 h-4 mb-0.5" />}
                 <span className="leading-none font-bold">
-                  {isArmed ? 'تصويب' : hud.dodgeIFrame ? 'حصانة' : 'دفاع'}
+                  {isArmed ? (hud.isAiming ? 'تصويب ✓' : 'تصويب') : hud.dodgeIFrame ? 'حصانة' : 'دفاع'}
                 </span>
               </button>
 

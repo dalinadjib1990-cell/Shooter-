@@ -44,6 +44,7 @@ import {
   buildSectorGateMesh,
   findNearestCoverNode,
   findNextCoverNode,
+  hasLineOfSight,
   isShotBlockedByCover,
   type CoverNode,
 } from './coverSystem';
@@ -167,6 +168,13 @@ export class ShooterSceneManager {
   private activeCover: CoverNode | null = null;
   private coverSlideOffset = 0;
   private coverDashTarget: CoverNode | null = null;
+  private autoCoverCooldown = 0;
+  private lockedTargetId: string | null = null;
+  private hasLockedTargetPos = false;
+  private readonly _assistEye = new THREE.Vector3();
+  private readonly _assistChest = new THREE.Vector3();
+  private readonly _assistProj = new THREE.Vector3();
+  private readonly _assistShotPos = new THREE.Vector3();
   private readonly coverMarkerMesh: THREE.Mesh;
   private activeMissionId: MissionId | null = null;
   private missionWaveIndex = 0;
@@ -2413,19 +2421,24 @@ export class ShooterSceneManager {
   }
 
   public exitCover(): void {
+    if (!this.activeCover && !this.coverDashTarget) return;
     this.activeCover = null;
     this.coverDashTarget = null;
     this.coverSlideOffset = 0;
+    this.autoCoverCooldown = 1.15;
     this.playHud.inCover = false;
     this.playHud.coverPeeking = false;
+    this.playHud.isPeeking = false;
+    this.heroFsm.request('cover_exit', true);
+    this.playHud.activeAction = 'خروج من الغطاء';
     this.emitState();
   }
 
   /**
    * Smart contextual Cover Fire button:
-   *  - Near cover -> snaps cleanly INTO cover (crouched & protected from gunfire)
+   *  - Near cover (with clear LOS so player never snaps through walls) -> snaps cleanly INTO cover
    *  - In cover with next cover ahead -> tactical cover-to-cover dash!
-   *  - In cover with no next cover -> cleanly exits cover
+   *  - In cover with no next cover -> cleanly exits cover (preserving aimEnabled!)
    */
   public triggerCoverAction(): void {
     if (this.mode !== 'play' || this.isDeadState || this.virtualCrawl) return;
@@ -2441,31 +2454,37 @@ export class ShooterSceneManager {
         this.activeCover = null;
         this.coverSlideOffset = 0;
         this.playHud.inCover = false;
+        this.playHud.coverPeeking = false;
+        this.playHud.isPeeking = false;
         this.playHud.activeAction = 'انتقال سريع للغطاء';
         this.playClipById(this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.08, false, 1.35);
       } else {
         this.exitCover();
-        this.playHud.activeAction = 'خروج من الغطاء';
       }
       this.emitState();
       return;
     }
 
-    const nearest = findNearestCoverNode(this.coverNodes, this.playerPos, 3.6);
+    const nearest = findNearestCoverNode(this.coverNodes, this.playerPos, 2.65);
     if (nearest) {
-      this.activeCover = nearest;
-      this.coverDashTarget = null;
-      this.coverSlideOffset = 0;
-      this.virtualCrouch = false;
-      this.playHud.inCover = true;
-      this.playHud.coverKind = nearest.kind;
-      this.playHud.activeAction = 'احتماء بالغطاء';
-      this.audio.playSwingWhoosh(0.45);
-      this.emitState();
-    } else {
-      // Fallback: crouch cleanly if no barrier right beside player
-      this.setVirtualCrouch(!this.virtualCrouch);
+      this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
+      this._assistChest.set(nearest.position.x, this.playerPos.y + 1.0, nearest.position.z);
+      if (hasLineOfSight(this._assistEye, this._assistChest, this.getActiveColliders(), 1.0, nearest.collider)) {
+        this.activeCover = nearest;
+        this.coverDashTarget = null;
+        this.coverSlideOffset = 0;
+        this.virtualCrouch = false;
+        this.playHud.inCover = true;
+        this.playHud.coverKind = nearest.kind;
+        this.heroFsm.request('cover_enter', true);
+        this.playHud.activeAction = 'احتماء بالغطاء';
+        this.audio.playSwingWhoosh(0.45);
+        this.emitState();
+        return;
+      }
     }
+    // Fallback: crouch cleanly if no valid unobstructed barrier right beside player
+    this.setVirtualCrouch(!this.virtualCrouch);
   }
 
   public getActiveWorldId(): WorldId {
@@ -3030,7 +3049,115 @@ export class ShooterSceneManager {
     if (this.isDeadState || this.weaponClass !== 'firearm') return;
     this.virtualAim = active;
     this.playHud.isAiming = active;
+    if (active) {
+      this.heroFsm.request(this.activeCover ? 'cover_peek_left' : 'weapon_aim');
+    }
     this.emitState();
+  }
+
+  /** Persistent mobile toggle for AIM button: tap ON -> stays ON while firing -> tap again OFF */
+  public toggleAim(): void {
+    this.setVirtualAim(!this.virtualAim);
+  }
+
+  /**
+   * Smart Target Assist (Cover Fire inspired soft acquisition):
+   * - Configurable cone around screen center (never auto-fires!)
+   * - Ray-vs-AABB wall-occlusion check hides red indicator immediately behind solid walls
+   * - Prioritizes screen-center angle + distance with sticky hysteresis to avoid flicker
+   */
+  private updateTargetAssist(): void {
+    if (this.mode !== 'play' || this.isDeadState || this.weaponClass !== 'firearm') {
+      if (this.lockedTargetId !== null || this.playHud.lockedTarget) {
+        this.lockedTargetId = null;
+        this.hasLockedTargetPos = false;
+        this.playHud.lockedTarget = null;
+        this.emitState();
+      }
+      return;
+    }
+
+    const colliders = this.getActiveColliders();
+    const maxRange = this.weaponId === 'sniper' ? 62 : 38;
+    const maxConeNdc = this.virtualAim ? 0.26 : 0.2;
+    this._assistEye.set(
+      this.playerPos.x,
+      this.playerPos.y + (this.activeCover && !(this.virtualAim || this.virtualFireHold) ? 1.18 : 1.56),
+      this.playerPos.z,
+    );
+
+    let bestId: string | null = null;
+    let bestScore = Infinity;
+    let bestScreenX = 50;
+    let bestScreenY = 50;
+    let bestDist = 0;
+    let bestHpRatio = 1;
+    let bestWorldX = 0;
+    let bestWorldY = 0;
+    let bestWorldZ = 0;
+
+    for (let i = 0; i < this.enemyManager.enemies.length; i++) {
+      const e = this.enemyManager.enemies[i];
+      if (!e.alive) continue;
+      this._assistChest.set(e.group.position.x, e.group.position.y + 1.32, e.group.position.z);
+      const dist = this._assistEye.distanceTo(this._assistChest);
+      if (dist < 1.2 || dist > maxRange) continue;
+
+      this._assistProj.copy(this._assistChest).project(this.camera);
+      if (this._assistProj.z < -1 || this._assistProj.z > 1) continue;
+
+      const eid = String(e.id);
+      const ndcDist = Math.hypot(this._assistProj.x, this._assistProj.y);
+      const isSticky = eid === this.lockedTargetId;
+      if (ndcDist > (isSticky ? maxConeNdc + 0.055 : maxConeNdc)) continue;
+
+      // Wall-occlusion check: skip enemies hidden behind solid walls/buildings/barriers!
+      if (!hasLineOfSight(this._assistEye, this._assistChest, colliders, 0.9, this.activeCover?.collider)) {
+        continue;
+      }
+
+      const angleScore = ndcDist * 4.0;
+      const distScore = (dist / maxRange) * 0.85;
+      const hysteresisBonus = isSticky ? -0.09 : 0;
+      const score = angleScore + distScore + hysteresisBonus;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestId = eid;
+        bestScreenX = THREE.MathUtils.clamp((this._assistProj.x * 0.5 + 0.5) * 100, 6, 94);
+        bestScreenY = THREE.MathUtils.clamp((-this._assistProj.y * 0.5 + 0.5) * 100, 8, 92);
+        bestDist = dist;
+        bestHpRatio = Math.max(0, Math.min(1, e.health / Math.max(1, e.maxHealth)));
+        bestWorldX = this._assistChest.x;
+        bestWorldY = this._assistChest.y;
+        bestWorldZ = this._assistChest.z;
+      }
+    }
+
+    const prev = this.playHud.lockedTarget;
+    if (bestId) {
+      this.lockedTargetId = bestId;
+      this.hasLockedTargetPos = true;
+      this._assistShotPos.set(bestWorldX, bestWorldY, bestWorldZ);
+      const changed =
+        !prev ||
+        prev.id !== bestId ||
+        Math.abs(prev.screenX - bestScreenX) > 0.6 ||
+        Math.abs(prev.screenY - bestScreenY) > 0.6;
+      if (changed) {
+        this.playHud.lockedTarget = {
+          id: bestId,
+          screenX: bestScreenX,
+          screenY: bestScreenY,
+          dist: Math.round(bestDist),
+          hpRatio: bestHpRatio,
+        };
+      }
+    } else if (this.lockedTargetId !== null || prev) {
+      this.lockedTargetId = null;
+      this.hasLockedTargetPos = false;
+      this.playHud.lockedTarget = null;
+    }
   }
 
   private getNearestTargetDistance(): number {
@@ -3786,10 +3913,18 @@ export class ShooterSceneManager {
       this.camShake = this.virtualAim ? spec.shake * 0.6 : spec.shake;
       this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
+      if (this.activeCover) {
+        const edgeRatio = this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth);
+        if (edgeRatio <= -0.58) this.heroFsm.request('cover_fire_left', true);
+        else if (edgeRatio >= 0.58) this.heroFsm.request('cover_fire_right', true);
+        else this.heroFsm.request('hip_fire', true);
+      } else {
+        this.heroFsm.request('hip_fire', true);
+      }
       if (this.activePreset === 'desert_warrior') {
         this.shootAltToggle = !this.shootAltToggle;
         const shootClip =
-          this.weaponId === 'pistol' && this.virtualCrouch
+          this.weaponId === 'pistol' && (this.virtualCrouch || this.activeCover)
             ? 'pistol_kneel'
             : this.virtualAim && this.shootAltToggle
               ? 'gunplay'
@@ -3807,11 +3942,17 @@ export class ShooterSceneManager {
 
     this.audio.playShoot(this.weaponId, this.weaponClass === 'firearm');
 
-    // Orient barrel strictly toward enemy reticle direction before reading muzzle world tip!
+    // Orient barrel strictly toward locked unobstructed target (soft assist) OR manual camera reticle direction!
     if (this.mode === 'play') {
       _forward
         .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
         .normalize();
+      if (this.hasLockedTargetPos && this.lockedTargetId) {
+        this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.48, this.playerPos.z);
+        if (hasLineOfSight(this._assistEye, this._assistShotPos, this.getActiveColliders(), 0.9, this.activeCover?.collider)) {
+          _forward.copy(this._assistShotPos).sub(this._assistEye).normalize();
+        }
+      }
       this.playerYaw = Math.atan2(_forward.x, _forward.z);
       this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
     } else if (this.charWrapper) {
@@ -3827,13 +3968,16 @@ export class ShooterSceneManager {
     // Alert stealthy enemies when gunfire erupts (pistols have smaller audible radius!)
     if (this.mode === 'play') {
       this.enemyManager.alertNearby(this.playerPos, this.weaponId === 'pistol' ? 12 : 24);
-      // Offset bullet ray slightly outward when peeking from cover edge so player never shoots own barrier
-      if (this.activeCover && (this.virtualAim || this.virtualFireHold)) {
+      // Realistic cover peek muzzle clearance: step outward at edges or raise above low barriers (never shoots own cover!)
+      if (this.activeCover) {
         const edgeRatio = this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth);
-        if (Math.abs(edgeRatio) > 0.65) {
-          origin.addScaledVector(this.activeCover.tangent, Math.sign(edgeRatio) * 0.28);
+        if (Math.abs(edgeRatio) > 0.58) {
+          origin.addScaledVector(this.activeCover.tangent, Math.sign(edgeRatio) * 0.36);
+        } else if (this.activeCover.isLowCover) {
+          origin.y = Math.max(origin.y, this.activeCover.height + 0.16);
         } else {
-          origin.y += 0.22;
+          // Center behind tall solid wall: bias outward gently to nearest clear peek side
+          origin.addScaledVector(this.activeCover.tangent, (edgeRatio >= 0 ? 1 : -1) * 0.32);
         }
       }
     }
@@ -4611,14 +4755,60 @@ export class ShooterSceneManager {
       }
     }
 
-    // Update Cover Proximity Beacon Ring + Contextual CQC prompt + Boss HP
+    if (this.autoCoverCooldown > 0) this.autoCoverCooldown = Math.max(0, this.autoCoverCooldown - dt);
+
+    // Update Cover Proximity Beacon Ring + Safe Automatic Cover Detection
     if (this.coverNodes.length === 0) {
       this.rebuildCoverNodes();
     }
-    const nearCov = !this.activeCover ? findNearestCoverNode(this.coverNodes, this.playerPos, 3.6) : null;
+    const nearCov = !this.activeCover ? findNearestCoverNode(this.coverNodes, this.playerPos, 2.65) : null;
+
+    // Smart Automatic Cover Entry when player approaches closely behind a clear valid barrier
+    if (
+      !this.activeCover &&
+      !this.coverDashTarget &&
+      !this.isDeadState &&
+      this.autoCoverCooldown <= 0 &&
+      this.playerGrounded &&
+      !this.virtualCrawl &&
+      this.slideTimer <= 0 &&
+      nearCov &&
+      Math.hypot(this.playerPos.x - nearCov.position.x, this.playerPos.z - nearCov.position.z) <= 1.2 &&
+      Math.hypot(this.playerVel.x, this.playerVel.z) < 5.6
+    ) {
+      this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z);
+      this._assistChest.set(nearCov.position.x, this.playerPos.y + 1.0, nearCov.position.z);
+      const pushingIntoBarrier = !hasInput || _moveDir.dot(nearCov.normal) < -0.25;
+      if (
+        pushingIntoBarrier &&
+        hasLineOfSight(this._assistEye, this._assistChest, this.getActiveColliders(), 1.0, nearCov.collider)
+      ) {
+        this.activeCover = nearCov;
+        this.coverSlideOffset = 0;
+        this.virtualCrouch = false;
+        this.heroFsm.request('cover_enter', true);
+        this.playHud.coverKind = nearCov.kind;
+        this.playHud.activeAction = 'احتماء تلقائي بالغطاء';
+      }
+    }
+
+    const separatedIsFiring = this.virtualFireHold || this.shootCooldown > 0.02;
+    const separatedIsReloading = this.reloadTimer > 0;
+    const edgeRatioNow = this.activeCover
+      ? this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth)
+      : 0;
+    const isEdgePeekNow = Boolean(this.activeCover && Math.abs(edgeRatioNow) > 0.62);
+    const separatedIsPeeking = Boolean(
+      this.activeCover && (this.virtualAim || separatedIsFiring || isEdgePeekNow),
+    );
+
     this.playHud.coverNearby = Boolean(nearCov);
     this.playHud.inCover = Boolean(this.activeCover);
-    this.playHud.coverPeeking = Boolean(this.activeCover && (this.virtualAim || this.virtualFireHold));
+    this.playHud.isAiming = this.virtualAim;
+    this.playHud.isFiring = separatedIsFiring;
+    this.playHud.isReloading = separatedIsReloading;
+    this.playHud.isPeeking = separatedIsPeeking;
+    this.playHud.coverPeeking = Boolean(this.activeCover && (this.virtualAim || separatedIsFiring));
     const nextCov = this.activeCover
       ? findNextCoverNode(this.coverNodes, this.activeCover, _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)), 10.5)
       : null;
@@ -4752,9 +4942,26 @@ export class ShooterSceneManager {
         this.heroFsm.request('crouch_walk');
         this.playHud.activeAction = 'زحف';
         this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
-      } else if (this.activeCover && !(this.virtualAim || this.virtualFireHold)) {
+      } else if (this.activeCover) {
+        const coverAiming = this.virtualAim && this.weaponClass === 'firearm';
+        const slideInput = _moveDir.dot(this.activeCover.tangent);
+        const movingInCover = Math.abs(slideInput) > 0.25 && !coverAiming;
         if (this.activePreset === 'desert_warrior') {
-          if (peekSide === 'left') {
+          if (coverAiming) {
+            if (peekSide === 'left') {
+              this.playClipById('proc_cover_peek_l', 0.12, false, 1.0);
+              this.heroFsm.request('cover_peek_left');
+            } else if (peekSide === 'right') {
+              this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
+              this.heroFsm.request('cover_peek_right');
+            } else {
+              this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.12, false, 0.08);
+              this.heroFsm.request('weapon_aim');
+            }
+          } else if (movingInCover) {
+            this.playClipById('walk_crouch_right', 0.14, false, slideInput < 0 ? -1.0 : 1.0);
+            this.heroFsm.request(slideInput < 0 ? 'cover_move_left' : 'cover_move_right');
+          } else if (peekSide === 'left') {
             this.playClipById('proc_cover_peek_l', 0.12, false, 1.0);
             this.heroFsm.request('cover_peek_left');
           } else if (peekSide === 'right') {
@@ -4765,9 +4972,22 @@ export class ShooterSceneManager {
             this.heroFsm.request('cover_idle');
           }
         }
-        this.playHud.activeAction =
-          peekSide === 'left' ? 'إطلال يسار' : peekSide === 'right' ? 'إطلال يمين' : 'محتمي بالغطاء';
-        this.playHud.stateName = 'in_cover';
+        this.playHud.activeAction = coverAiming
+          ? peekSide === 'left'
+            ? 'تصويب وإطلال يسار'
+            : peekSide === 'right'
+              ? 'تصويب وإطلال يمين'
+              : 'تصويب من الغطاء'
+          : movingInCover
+            ? slideInput < 0
+              ? 'تحرك يسار الغطاء'
+              : 'تحرك يمين الغطاء'
+            : peekSide === 'left'
+              ? 'إطلال يسار'
+              : peekSide === 'right'
+                ? 'إطلال يمين'
+                : 'محتمي بالغطاء';
+        this.playHud.stateName = coverAiming ? 'cover_aim' : 'in_cover';
       } else if (this.virtualCrouch) {
         if (this.activePreset === 'desert_warrior') {
           this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
@@ -4827,6 +5047,9 @@ export class ShooterSceneManager {
       }
     }
     this.playHud.heroFsmState = this.heroFsm.state;
+
+    // Update Smart Target Assist (soft acquisition cone + wall-occlusion check, zero auto-fire)
+    this.updateTargetAssist();
 
     // Smooth over-the-shoulder third-person chase camera (per-weapon ADS zoom FOV!)
     const activeSpec = WEAPON_SPECS[this.weaponId];
@@ -4912,7 +5135,8 @@ export class ShooterSceneManager {
     });
 
     this.hudSyncTimer += dt;
-    if (this.hudSyncTimer > 0.18) {
+    const syncRate = this.playHud.lockedTarget ? 0.08 : 0.18;
+    if (this.hudSyncTimer > syncRate) {
       this.hudSyncTimer = 0;
       this.emitState();
     }
