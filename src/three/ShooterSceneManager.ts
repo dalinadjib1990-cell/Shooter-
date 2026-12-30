@@ -193,6 +193,13 @@ export class ShooterSceneManager {
   private readonly _wallPtScratch = new THREE.Vector3();
   private smoothFootGroundOffset = 0;
   private currentGroundY = 0;
+  // Dynamic Crouch Hide (0) <-> Peek Over Cover (1) blend & camera pull-in state
+  private coverPeekBlend = 0;
+  private coverPeekLiftY = 0;
+  private smoothCamDist = 5.2;
+  private readonly _camRayDir = new THREE.Vector3();
+  private readonly _camRayHit = new THREE.Vector3();
+  private readonly _camPullRay = new THREE.Ray();
   private readonly coverMarkerMesh: THREE.Mesh;
   private activeMissionId: MissionId | null = null;
   private missionWaveIndex = 0;
@@ -1986,11 +1993,14 @@ export class ShooterSceneManager {
       this.scene.background = new THREE.Color(0x0c0f14);
       this.controls.enabled = true;
       this.controls.autoRotate = !this.isSoftwareGl && this.autoRotate;
-      this.camera.fov = 52;
+      this.camera.fov = 58;
       this.camera.updateProjectionMatrix();
       this.weaponRig?.resetAimAlignment();
       this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.032);
       this.smoothFootGroundOffset = 0;
+      this.coverPeekBlend = 0;
+      this.coverPeekLiftY = 0;
+      this.smoothCamDist = 5.2;
       if (this.charModel) {
         this.charModel.position.y = 0;
       }
@@ -2604,14 +2614,16 @@ export class ShooterSceneManager {
       return;
     }
 
-    // Include knee bones when crouching/kneeling/in cover so kneeling clips sit firmly on the floor
+    // Include knee bones ONLY while genuinely crouching/hiding/kneeling (never while peeking UP over cover!)
+    const isPeekingUpOverCover = Boolean(this.activeCover && this.coverPeekBlend > 0.35);
     const includeKnees =
-      Boolean(this.activeCover) ||
-      this.virtualCrouch ||
-      this.virtualCrawl ||
-      this.activeClipId === 'pistol_kneel' ||
-      this.activeClipId === 'crouch_idle' ||
-      this.activeClipId === 'walk_crouch_right';
+      !isPeekingUpOverCover &&
+      (Boolean(this.activeCover) ||
+        this.virtualCrouch ||
+        this.virtualCrawl ||
+        this.activeClipId === 'pistol_kneel' ||
+        this.activeClipId === 'crouch_idle' ||
+        this.activeClipId === 'walk_crouch_right');
     const boneKeys: Array<'LeftToes' | 'RightToes' | 'LeftFoot' | 'RightFoot' | 'LeftLowerLeg' | 'RightLowerLeg'> =
       includeKnees
         ? ['LeftToes', 'RightToes', 'LeftFoot', 'RightFoot', 'LeftLowerLeg', 'RightLowerLeg']
@@ -2631,15 +2643,16 @@ export class ShooterSceneManager {
 
     if (!Number.isFinite(minContactY)) {
       this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, 0, 10, dt);
-      this.charModel.position.y = this.smoothFootGroundOffset;
+      this.charModel.position.y = this.smoothFootGroundOffset + this.coverPeekLiftY;
       return;
     }
 
-    // Remove previously applied offset before computing the raw animation pose error
-    const rawMinY = minContactY - this.smoothFootGroundOffset;
+    // Remove previously applied ground + peek offset before computing raw animation pose error
+    const appliedPrevY = this.smoothFootGroundOffset + this.coverPeekLiftY;
+    const rawMinY = minContactY - appliedPrevY;
     const rawOffsetNeeded = THREE.MathUtils.clamp(groundY - rawMinY, -0.82, 0.32);
     this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, rawOffsetNeeded, 20, dt);
-    this.charModel.position.y = this.smoothFootGroundOffset;
+    this.charModel.position.y = this.smoothFootGroundOffset + this.coverPeekLiftY;
   }
 
   public async loadWorld(id: WorldId): Promise<void> {
@@ -5163,11 +5176,16 @@ export class ShooterSceneManager {
         this.playHud.activeAction = 'زحف';
         this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
       } else if (this.activeCover) {
-        const coverAiming = this.virtualAim && this.weaponClass === 'firearm';
+        // Explicit Peek condition: rise up over barrier when aiming/firing (never while reloading!)
+        const wantsCoverPeek =
+          this.weaponClass === 'firearm' &&
+          (this.virtualAim || this.virtualFireHold || this.shootCooldown > 0.04) &&
+          this.reloadTimer <= 0;
         const slideInput = _moveDir.dot(this.activeCover.tangent);
-        const movingInCover = Math.abs(slideInput) > 0.25 && !coverAiming;
+        const movingInCover = Math.abs(slideInput) > 0.25 && !wantsCoverPeek;
+        const barrierTooTallForPistolKneel = this.activeCover.height > 1.02;
         if (this.activePreset === 'desert_warrior') {
-          if (coverAiming) {
+          if (wantsCoverPeek) {
             if (peekSide === 'left') {
               this.playClipById('proc_cover_peek_l', 0.12, false, 1.0);
               this.heroFsm.request('cover_peek_left');
@@ -5175,7 +5193,12 @@ export class ShooterSceneManager {
               this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
               this.heroFsm.request('cover_peek_right');
             } else {
-              this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'proc_armed_idle', 0.14, false, 1.0);
+              // Stand/rise into armed aiming stance so head & muzzle clear ANY low/medium barrier!
+              const peekClip =
+                this.weaponId === 'pistol' && !barrierTooTallForPistolKneel
+                  ? 'pistol_kneel'
+                  : 'proc_armed_idle';
+              this.playClipById(peekClip, 0.13, false, 1.0);
               this.heroFsm.request('weapon_aim');
             }
           } else if (movingInCover) {
@@ -5188,16 +5211,17 @@ export class ShooterSceneManager {
             this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
             this.heroFsm.request('cover_peek_right');
           } else {
+            // Default Crouch Hide behind barrier when not aiming/firing
             this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'crouch_idle', 0.16, false, 1.0);
             this.heroFsm.request('cover_idle');
           }
         }
-        this.playHud.activeAction = coverAiming
+        this.playHud.activeAction = wantsCoverPeek
           ? peekSide === 'left'
             ? 'تصويب وإطلال يسار'
             : peekSide === 'right'
               ? 'تصويب وإطلال يمين'
-              : 'تصويب من الغطاء'
+              : 'طلّة وتصويب فوق الغطاء'
           : movingInCover
             ? slideInput < 0
               ? 'تحرك يسار الغطاء'
@@ -5206,8 +5230,8 @@ export class ShooterSceneManager {
               ? 'إطلال يسار'
               : peekSide === 'right'
                 ? 'إطلال يمين'
-                : 'محتمي بالغطاء';
-        this.playHud.stateName = coverAiming ? 'cover_aim' : 'in_cover';
+                : 'مختبئ خلف الغطاء';
+        this.playHud.stateName = wantsCoverPeek ? 'cover_aim' : 'in_cover';
       } else if (this.virtualCrouch) {
         if (this.activePreset === 'desert_warrior') {
           this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
@@ -5298,37 +5322,129 @@ export class ShooterSceneManager {
       }
     }
 
-    // Smooth over-the-shoulder third-person chase camera (per-weapon ADS zoom FOV!)
+    // =========================================================================
+    // 1) Dynamic Crouch Hide <-> Smooth Peek Over Cover (height-calibrated)
+    // =========================================================================
+    const HERO_STAND_MUZZLE_Y = 1.44;   // weapon muzzle Y while standing upright
+    const HERO_HEAD_CLEARANCE = 0.24;   // clearance above barrier top for head & barrel
+    const MAX_PEEK_EXTRA_LIFT = 0.34;   // cap vertical torso lift for medium barriers (tall walls use side peek!)
+    const isReloadingNow = this.reloadTimer > 0;
+    const isFiringNow = this.virtualFireHold || this.shootCooldown > 0.04;
+    const shouldPeekOverCover = Boolean(
+      this.activeCover &&
+        !this.isDeadState &&
+        !isReloadingNow &&
+        this.weaponClass === 'firearm' &&
+        (this.virtualAim || isFiringNow),
+    );
+    const targetPeekBlend = shouldPeekOverCover ? 1.0 : 0.0;
+    // Fast responsive peek-up (lambda=14), smooth tuck back down on release/reload (lambda=10)
+    this.coverPeekBlend = THREE.MathUtils.damp(
+      this.coverPeekBlend,
+      targetPeekBlend,
+      shouldPeekOverCover ? 14 : 10,
+      dt,
+    );
+    if (this.activeCover && this.activeCover.height <= 1.85 && peekSide === 'center') {
+      const requiredMuzzleY = this.activeCover.height + HERO_HEAD_CLEARANCE;
+      const extraLiftNeeded = THREE.MathUtils.clamp(requiredMuzzleY - HERO_STAND_MUZZLE_Y, 0, MAX_PEEK_EXTRA_LIFT);
+      this.coverPeekLiftY = this.coverPeekBlend * extraLiftNeeded;
+    } else {
+      this.coverPeekLiftY = THREE.MathUtils.damp(this.coverPeekLiftY, 0, 12, dt);
+    }
+
+    // =========================================================================
+    // 2) Third-Person Over-the-Shoulder Camera Zoom, Framing & Cover Clearance
+    // =========================================================================
     const activeSpec = WEAPON_SPECS[this.weaponId];
-    const targetFov = this.virtualAim && this.weaponClass === 'firearm' ? activeSpec.zoomFov : 52;
+    const inLowCover = Boolean(this.activeCover && this.coverPeekBlend < 0.5);
+    const baseFov = inLowCover ? 55 : 58;
+    const targetFov = this.virtualAim && this.weaponClass === 'firearm' ? activeSpec.zoomFov : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.15) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 11, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
       this.camera.updateProjectionMatrix();
     }
 
-    // Hand-grip / aim alignment runs cleanly after mixer.update inside tick()!
-
-    // Smooth cinematic cover-shooter camera (flips shoulder smoothly on left/right cover peek!)
-    const inLowCover = Boolean(this.activeCover && !(this.virtualAim || this.virtualFireHold));
-    const camDist = this.virtualAim
-      ? (this.weaponId === 'sniper' ? 2.45 : 3.0)
+    // Comfortable over-the-shoulder distance showing full torso, weapon & cover edge clearly
+    const desiredCamDist = this.virtualAim
+      ? (this.weaponId === 'sniper' ? 3.35 : 3.95)
       : inLowCover
-        ? 3.85
-        : 4.6;
-    const camHeight = (this.virtualAim ? 1.66 : inLowCover ? 1.56 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
+        ? 4.5
+        : 5.2;
+    const minCamDist = 1.65; // Hard floor so camera NEVER glues onto hero's head!
+
+    const baseCamHeight = (this.virtualAim ? 1.82 : inLowCover ? 1.62 : 2.15) + Math.sin(this.camOrbitPitch) * 2.1;
+    // Raise camera slightly above active barrier edge during peek/aim so cover never blocks sightlines
+    const coverClearHeight =
+      this.activeCover && (this.virtualAim || this.coverPeekBlend > 0.2)
+        ? this.activeCover.height + 0.62
+        : 0;
+    const camHeight = Math.max(baseCamHeight, coverClearHeight);
+
     const shoulderSign = peekSide === 'left' ? -1 : 1;
-    const shoulderOffset = this.activeCover || this.virtualAim ? 0.58 * shoulderSign : 0.0;
+    const shoulderOffset =
+      this.activeCover || this.virtualAim
+        ? 0.68 * shoulderSign
+        : this.weaponClass === 'firearm'
+          ? 0.35
+          : 0.0;
     const rightX = Math.cos(this.camOrbitYaw) * shoulderOffset;
     const rightZ = -Math.sin(this.camOrbitYaw) * shoulderOffset;
+
+    const targetLookY = this.virtualCrawl
+      ? 0.78
+      : this.slideTimer > 0
+        ? 0.9
+        : inLowCover || this.virtualCrouch
+          ? 1.1
+          : 1.44 + this.coverPeekLiftY * 0.65;
     _camGoalTarget.set(
-      this.playerPos.x + rightX * 0.45,
-      this.playerPos.y + (this.virtualCrawl ? 0.72 : this.slideTimer > 0 ? 0.85 : inLowCover || this.virtualCrouch ? 1.06 : 1.38),
-      this.playerPos.z + rightZ * 0.45,
+      this.playerPos.x + rightX * 0.48,
+      this.playerPos.y + targetLookY,
+      this.playerPos.z + rightZ * 0.48,
     );
+
+    const idealCamX = this.playerPos.x + Math.sin(this.camOrbitYaw) * desiredCamDist + rightX;
+    const idealCamY = Math.max(0.95, this.playerPos.y + camHeight + this.coverPeekLiftY * 0.5);
+    const idealCamZ = this.playerPos.z + Math.cos(this.camOrbitYaw) * desiredCamDist + rightZ;
+
+    // Camera Collision Pull-In: raycast from look target -> desired camera pos against solid walls
+    this._camRayDir.set(idealCamX - _camGoalTarget.x, idealCamY - _camGoalTarget.y, idealCamZ - _camGoalTarget.z);
+    const fullRayLen = this._camRayDir.length();
+    let allowedDist = desiredCamDist;
+    if (fullRayLen > 0.05) {
+      this._camRayDir.multiplyScalar(1 / fullRayLen);
+      this._camPullRay.set(_camGoalTarget, this._camRayDir);
+      const colliders = this.getActiveColliders();
+      let closestHit = fullRayLen;
+      for (let i = 0; i < colliders.length; i++) {
+        const box = colliders[i];
+        if (box.max.y < 0.7) continue;
+        // Skip the player's own low cover while looking over it
+        if (this.activeCover && box === this.activeCover.collider && this.activeCover.isLowCover) continue;
+        const hit = this._camPullRay.intersectBox(box, this._camRayHit);
+        if (hit) {
+          const hd = hit.distanceTo(_camGoalTarget);
+          if (hd > 0.2 && hd < closestHit) {
+            closestHit = hd;
+          }
+        }
+      }
+      if (closestHit < fullRayLen) {
+        const wallMargin = 0.28;
+        allowedDist = THREE.MathUtils.clamp(closestHit - wallMargin, minCamDist, desiredCamDist);
+      }
+    }
+
+    // Fast pull-in on wall contact (lambda=22), smooth ease back out when clear (lambda=10)
+    const camDistLambda = allowedDist < this.smoothCamDist ? 22 : 10;
+    this.smoothCamDist = THREE.MathUtils.damp(this.smoothCamDist, allowedDist, camDistLambda, dt);
+    const scaleRatio = desiredCamDist > 0.01 ? this.smoothCamDist / desiredCamDist : 1;
+
     _camGoalPos.set(
-      this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist + rightX,
-      Math.max(0.85, this.playerPos.y + camHeight),
-      this.playerPos.z + Math.cos(this.camOrbitYaw) * camDist + rightZ,
+      _camGoalTarget.x + (idealCamX - _camGoalTarget.x) * scaleRatio,
+      Math.max(0.95, _camGoalTarget.y + (idealCamY - _camGoalTarget.y) * scaleRatio),
+      _camGoalTarget.z + (idealCamZ - _camGoalTarget.z) * scaleRatio,
     );
 
     if (this.camShake > 0) {
@@ -5337,7 +5453,7 @@ export class ShooterSceneManager {
       _camGoalPos.y += (Math.random() - 0.5) * this.camShake * 0.65;
     }
 
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 13, dt);
+    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 14, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camGoalPos.y, 13, dt);
     this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 13, dt);
     this.camera.lookAt(_camGoalTarget);
