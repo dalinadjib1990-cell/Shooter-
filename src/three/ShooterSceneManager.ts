@@ -47,8 +47,9 @@ import {
   isShotBlockedByCover,
   type CoverNode,
 } from './coverSystem';
-import { MISSION_CATALOG, type MissionId } from './missionSystem';
+import { MISSION_CATALOG, type MissionCoverHint, type MissionId } from './missionSystem';
 import { OPEN_WORLD_SECTORS, type SectorId } from './openWorldSystem';
+import type { ElevatedSurface } from './battlefieldLevel';
 import {
   TacticalAnimStateMachine,
   buildTacticalSupplementalClips,
@@ -157,6 +158,11 @@ export class ShooterSceneManager {
   private activeWorldId: WorldId = 'training_arena';
   private worldColliders: THREE.Box3[] = [];
   private missionCoverColliders: THREE.Box3[] = [];
+  private worldCoverHints: MissionCoverHint[] = [];
+  private elevatedSurfaces: ElevatedSurface[] = [];
+  private dustPoints: THREE.Points | null = null;
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
   private coverNodes: CoverNode[] = [];
   private activeCover: CoverNode | null = null;
   private coverSlideOffset = 0;
@@ -540,6 +546,7 @@ export class ShooterSceneManager {
     const hemiLight = new THREE.HemisphereLight(0x9fb8d8, 0x26211c, 0.95);
     hemiLight.position.set(0, 20, 0);
     this.scene.add(hemiLight);
+    this.hemiLight = hemiLight;
 
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
     keyLight.position.set(4.5, 7.5, 5.2);
@@ -556,6 +563,7 @@ export class ShooterSceneManager {
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     this.scene.add(keyLight);
+    this.keyLight = keyLight;
 
     const rimLight = new THREE.DirectionalLight(0x6fb7ff, 1.25);
     rimLight.position.set(-4.2, 4.5, -5.0);
@@ -1852,7 +1860,8 @@ export class ShooterSceneManager {
       this.arenaGroup.visible = this.activeWorldId === 'training_arena';
       this.customWorldGroup.visible = this.activeWorldId !== 'training_arena';
       this.missionCoverGroup.visible = Boolean(this.activeMissionId || this.activeSectorId);
-      this.sectorPropsGroup.visible = Boolean(this.activeSectorId);
+      this.sectorPropsGroup.visible = Boolean(this.activeSectorId || this.fuelBarrels.length > 0);
+      this.applyWorldLightingMood(this.activeWorldId);
       const wSpec = WORLD_CATALOG[this.activeWorldId];
       this.activeArenaRadius = wSpec.arenaRadius;
       this.controls.enabled = false;
@@ -1928,6 +1937,7 @@ export class ShooterSceneManager {
         this.charWrapper.rotation.set(0, 0, 0);
       }
       this.contactShadow.position.set(0, 0.004, 0);
+      this.applyWorldLightingMood('training_arena');
       this.audio.stopFightMusic();
       this.setCameraPreset('iso');
     }
@@ -2071,9 +2081,13 @@ export class ShooterSceneManager {
       const worldRes = await this.worldManager.loadWorld(spec.worldId, this.customWorldGroup, this.maxAnisotropy);
       this.activeWorldId = spec.worldId;
       this.worldColliders = worldRes.colliders;
+      this.elevatedSurfaces = worldRes.elevatedSurfaces ?? [];
+      this.worldCoverHints = worldRes.coverHints ?? [];
       this.worldSpawnPoints = worldRes.spawnPoints;
       this.activeArenaRadius = worldRes.spec.arenaRadius;
       this.playHud.activeWorldId = spec.worldId;
+      this.applyWorldLightingMood(spec.worldId);
+      this.refreshDustPoints();
 
       this.arenaGroup.visible = spec.worldId === 'training_arena';
       this.customWorldGroup.visible = spec.worldId !== 'training_arena';
@@ -2172,7 +2186,7 @@ export class ShooterSceneManager {
     void this.enterSector(this.nearbyGateSectorId);
   }
 
-  private rebuildCoverNodes(hints = this.activeMissionId ? MISSION_CATALOG[this.activeMissionId].missionCovers : []): void {
+  private rebuildCoverNodes(hints = this.activeMissionId ? MISSION_CATALOG[this.activeMissionId].missionCovers : this.worldCoverHints): void {
     const base = this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
     this.coverNodes = buildCoverNodes(base, hints);
   }
@@ -2288,9 +2302,13 @@ export class ShooterSceneManager {
       const worldRes = await this.worldManager.loadWorld(spec.worldId, this.customWorldGroup, this.maxAnisotropy);
       this.activeWorldId = spec.worldId;
       this.worldColliders = worldRes.colliders;
+      this.elevatedSurfaces = worldRes.elevatedSurfaces ?? [];
+      this.worldCoverHints = worldRes.coverHints ?? [];
       this.worldSpawnPoints = worldRes.spawnPoints;
       this.activeArenaRadius = worldRes.spec.arenaRadius;
       this.playHud.activeWorldId = spec.worldId;
+      this.applyWorldLightingMood(spec.worldId);
+      this.refreshDustPoints();
 
       this.arenaGroup.visible = spec.worldId === 'training_arena';
       this.customWorldGroup.visible = spec.worldId !== 'training_arena';
@@ -2417,6 +2435,54 @@ export class ShooterSceneManager {
     return this.activeWorldId;
   }
 
+  private applyWorldLightingMood(id: WorldId): void {
+    if (!this.hemiLight || !this.keyLight) return;
+    if (id === 'battlefield') {
+      // Warm Golden-Hour desert military sunlight
+      this.hemiLight.color.setHex(0xf2d1a0);
+      this.hemiLight.groundColor.setHex(0x4d3a27);
+      this.hemiLight.intensity = 1.08;
+      this.keyLight.color.setHex(0xffdfa8);
+      this.keyLight.intensity = 2.65;
+    } else {
+      // Default studio & tactical worlds lighting
+      this.hemiLight.color.setHex(0x9fb8d8);
+      this.hemiLight.groundColor.setHex(0x26211c);
+      this.hemiLight.intensity = 0.95;
+      this.keyLight.color.setHex(0xfff1dc);
+      this.keyLight.intensity = 2.35;
+    }
+  }
+
+  private refreshDustPoints(): void {
+    let found: THREE.Points | null = null;
+    this.customWorldGroup.traverse((obj) => {
+      if (!found && (obj as THREE.Points).isPoints && obj.userData?.isBattlefieldDust) {
+        found = obj as THREE.Points;
+      }
+    });
+    this.dustPoints = found;
+  }
+
+  private getGroundHeightAt(x: number, z: number): number {
+    if (this.elevatedSurfaces.length === 0) return 0;
+    let bestY = 0;
+    for (const s of this.elevatedSurfaces) {
+      if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+      if (s.ramp) {
+        const denom = s.ramp.toZ - s.ramp.fromZ;
+        const t = Math.abs(denom) > 0.001
+          ? THREE.MathUtils.clamp((z - s.ramp.fromZ) / denom, 0, 1)
+          : 1;
+        const h = THREE.MathUtils.lerp(s.ramp.fromY, s.ramp.toY, t);
+        if (h > bestY) bestY = h;
+      } else if (s.topY > bestY) {
+        bestY = s.topY;
+      }
+    }
+    return bestY;
+  }
+
   public async loadWorld(id: WorldId): Promise<void> {
     const spec = WORLD_CATALOG[id];
     this.playHud.worldLoading = true;
@@ -2428,15 +2494,19 @@ export class ShooterSceneManager {
       const result = await this.worldManager.loadWorld(id, this.customWorldGroup, this.maxAnisotropy);
       this.activeWorldId = id;
       this.worldColliders = result.colliders;
+      this.elevatedSurfaces = result.elevatedSurfaces ?? [];
+      this.worldCoverHints = result.coverHints ?? [];
       this.worldSpawnPoints = result.spawnPoints;
       this.activeArenaRadius = spec.arenaRadius;
       this.playHud.activeWorldId = id;
+      this.refreshDustPoints();
 
       if (this.mode === 'play') {
         this.arenaGroup.visible = id === 'training_arena';
         this.customWorldGroup.visible = id !== 'training_arena';
         this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
         this.scene.background = new THREE.Color(spec.skyColor);
+        this.applyWorldLightingMood(id);
       }
 
       // Safe ground spawn clear of colliders & rebuild cover nodes for free-roam world
@@ -2446,16 +2516,38 @@ export class ShooterSceneManager {
       this.clearMissionCoverProps();
       this.clearSectorProps();
       this.vfx.clearBulletHoles();
-      this.sectorPropsGroup.visible = false;
       this.playHud.activeSectorId = undefined;
       this.playHud.activeSectorNameAr = undefined;
       this.playHud.sectorPrimaryObjAr = undefined;
       this.playHud.sectorSideObjAr = undefined;
       this.activeCover = null;
       this.coverDashTarget = null;
-      this.rebuildCoverNodes([]);
+      // Battlefield already places real GLB barriers, so register cover nodes without duplicate box meshes
+      this.rebuildCoverNodes(result.coverHints ?? []);
+
+      // Spawn destructible fuel barrels if this world provides them (e.g. Battlefield)
+      if (result.barrels && result.barrels.length > 0) {
+        this.sectorPropsGroup.visible = true;
+        for (const b of result.barrels) {
+          const mesh = buildFuelBarrelMesh(b.x, b.z);
+          this.sectorPropsGroup.add(mesh);
+          this.fuelBarrels.push({
+            group: mesh,
+            pos: new THREE.Vector3(b.x, 0.48, b.z),
+            hp: 32,
+            exploded: false,
+          });
+        }
+      } else {
+        this.sectorPropsGroup.visible = false;
+      }
+
+      this.sectorSurface =
+        id === 'urban_base' ? 'asphalt' : id === 'combat_forest' ? 'grass' : id === 'battlefield' || id === 'ruins_valley' ? 'gravel' : 'sand';
+
       this.syncMissionHud();
-      this.playerPos.set(spec.playerSpawn.x, 0, spec.playerSpawn.z);
+      const spawnGroundY = this.getGroundHeightAt(spec.playerSpawn.x, spec.playerSpawn.z);
+      this.playerPos.set(spec.playerSpawn.x, spawnGroundY, spec.playerSpawn.z);
       this.playerVel.set(0, 0, 0);
       this.playerYaw = spec.playerSpawn.yaw;
       this.playerGrounded = true;
@@ -2467,9 +2559,26 @@ export class ShooterSceneManager {
         this.charWrapper.rotation.y = this.playerYaw;
       }
 
-      // Respawn enemies on valid world spawn points
+      // Respawn curated battlefield squad or default world wave
       if (this.mode === 'play') {
-        await this.spawnDefaultEnemySquad();
+        if (result.enemies && result.enemies.length > 0) {
+          this.enemyManager.clearAll();
+          await Promise.all(
+            result.enemies.map((e) =>
+              this.enemyManager.spawnEnemy(e.archetype, new THREE.Vector3(e.x, 0, e.z), e.role, {
+                tactic: e.tactic,
+                isBoss: e.isBoss,
+                bossNameAr: e.bossNameAr,
+                bossHp: e.bossHp,
+              }),
+            ),
+          );
+          this.playHud.enemiesAlive = this.enemyManager.aliveCount;
+          this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+          this.syncBossHud();
+        } else {
+          await this.spawnDefaultEnemySquad();
+        }
       }
       this.lastNotice = `تم الدخول إلى: ${spec.nameAr}`;
     } catch {
@@ -2839,8 +2948,9 @@ export class ShooterSceneManager {
       this.heroFsm.request('slide', true);
       this.playHud.activeAction = 'انزلاق تكتيكي!';
       this.playHud.stateName = 'slide';
-      this.audio.playDodgeWhoosh();
-      this.vfx.spawnShockwave(this.playerPos, 0xfbbf24, 1.5);
+      this.audio.playSlide();
+      this.vfx.spawnKickDust(new THREE.Vector3(this.playerPos.x, 0.32, this.playerPos.z), 1.45, 0xe8dcc8, 0.25);
+      this.vfx.spawnShockwave(this.playerPos, 0xfbbf24, 1.35);
       if (this.activePreset === 'desert_warrior') {
         this.playClipById('proc_slide', 0.08, true, 1.0);
       }
@@ -3192,6 +3302,7 @@ export class ShooterSceneManager {
       this.playHud.stateName = 'vault';
       this.playHud.activeAction = 'تخطي حاجز!';
       this.vfx.spawnShockwave(this.playerPos, 0x38bdf8, 2.2);
+      this.vfx.spawnKickDust(new THREE.Vector3(this.playerPos.x, 0.28, this.playerPos.z), 1.3, 0xe8dcc8, 0.35);
     } else {
       this.heroFsm.request('jump', true);
       this.playHud.stateName = 'jump';
@@ -3313,7 +3424,12 @@ export class ShooterSceneManager {
       if (this.mode === 'studio') {
         _forward.set(0, 0, 1).applyAxisAngle(_up, THREE.MathUtils.degToRad(this.facingOffsetDeg));
       }
-      this.vfx.triggerMeleeSlash(_vecA, _forward);
+      if (sfxKind === 'kick' || clipId.includes('kick') || clipId.includes('chapa') || clipId.includes('breakdance')) {
+        const isSpin = clipId.includes('chapa') || clipId.includes('breakdance') || sfxKind === 'finisher';
+        this.vfx.spawnKickTrail(_vecA, _forward, isSpin ? 'spin' : 'hook');
+      } else {
+        this.vfx.triggerMeleeSlash(_vecA, _forward, sfxKind === 'blade');
+      }
     }
 
     if (this.activePreset === 'desert_warrior') {
@@ -3679,7 +3795,11 @@ export class ShooterSceneManager {
         }
       }
     }
-    this.vfx.triggerMuzzleFlash(origin, _forward);
+    const muzzleTint = spec.muzzleColor ?? 0xffd27a;
+    // Teal-cyan tracer (matching user's bullet-tracer-teal.gif & OpenVFX projectile.tracer) on sniper, warm brass on others
+    const tracerTint = this.weaponId === 'sniper' ? 0x38e8ff : this.weaponId === 'bullpup' ? 0x7df2ff : muzzleTint;
+    const muzzleScale = this.weaponId === 'shotgun' || this.weaponId === 'sniper' ? 1.3 : this.weaponId === 'pistol' ? 0.72 : 1.0;
+    this.vfx.triggerMuzzleFlash(origin, _forward, muzzleTint, tracerTint, muzzleScale);
     if (this.weaponClass === 'firearm') {
       this.vfx.spawnShellCasing(origin, _forward);
     }
@@ -3835,7 +3955,7 @@ export class ShooterSceneManager {
           const dmg = isHeadshot ? Math.round(spec.damage * 1.8) : spec.damage;
           totalDmg += dmg;
           this.playHud.lastHitHeadshot = isHeadshot;
-          this.vfx.spawnImpactSparks(impactPoint, isHeadshot ? 0xfef08a : 0xff9b38, isHeadshot ? 18 : 12);
+          this.vfx.spawnBulletImpact(impactPoint, isHeadshot ? 0xfef08a : 0xff9b38, true);
           const killed = this.enemyManager.damageEnemy(hitEnemy, dmg, rayDir, isHeadshot ? 3.2 : 2.2);
           if (!killed) this.audio.playHit(this.weaponId);
           this.playHud.enemiesAlive = this.enemyManager.aliveCount;
@@ -3843,12 +3963,15 @@ export class ShooterSceneManager {
           anyHit = true;
           totalDmg += spec.damage;
           this.playHud.lastHitHeadshot = false;
+          this.vfx.spawnBulletImpact(impactPoint, 0xffb347, false);
           const droneHits = Math.max(1, Math.round(spec.damage / 26));
           this.damageTarget(hitTarget, droneHits, impactPoint);
         } else if (p < 2) {
-          this.vfx.spawnImpactSparks(impactPoint, hitWallOnly ? 0xe5e7eb : spec.muzzleColor ?? 0xfbbf24, hitWallOnly ? 8 : 6);
           if (hitWallOnly) {
+            this.vfx.spawnBulletImpact(impactPoint, 0xe5e7eb, false);
             this.vfx.spawnBulletHole(impactPoint, _wallNormal);
+          } else {
+            this.vfx.spawnImpactSparks(impactPoint, spec.muzzleColor ?? 0xfbbf24, 6);
           }
         }
       }
@@ -4137,6 +4260,7 @@ export class ShooterSceneManager {
               }
               _vecB.copy(target.group.position);
               _vecB.y += 1.4;
+              this.vfx.spawnMeleeHitFlash(_vecB, this.activeStrike.sfxKind === 'heavy' || this.activeStrike.sfxKind === 'finisher');
               const droneHits = Math.max(1, Math.round(this.activeStrike.damage / 18));
               this.playHud.lastDamageDealt = this.activeStrike.damage;
               this.damageTarget(
@@ -4178,7 +4302,10 @@ export class ShooterSceneManager {
                 enemy.group.position.z - dirZ * 0.42,
               );
               _vecB.set(dirX, 0, dirZ);
-              this.vfx.spawnImpactSparks(contactPoint, 0xffaa3b, 14);
+              this.vfx.spawnMeleeHitFlash(contactPoint, this.activeStrike.sfxKind === 'heavy' || this.activeStrike.sfxKind === 'finisher');
+              if (this.activeStrike.sfxKind === 'kick' || this.activeStrike.sfxKind === 'finisher') {
+                this.vfx.spawnKickDust(new THREE.Vector3(contactPoint.x, 0.25, contactPoint.z), 1.35, 0xe8dcc8, 0.35);
+              }
               this.playHud.lastDamageDealt = this.activeStrike.damage;
               this.enemyManager.damageEnemy(enemy, this.activeStrike.damage, _vecB, this.activeStrike.knockback);
               this.playHud.enemiesAlive = this.enemyManager.aliveCount;
@@ -4487,7 +4614,16 @@ export class ShooterSceneManager {
     }
     this.syncBossHud();
 
-    if (nextY <= 0) {
+    const groundY = this.getGroundHeightAt(this.playerPos.x, this.playerPos.z);
+    if (this.activeWorldId === 'battlefield') {
+      this.sectorSurface = Math.abs(this.playerPos.x) < 4.5 ? 'asphalt' : 'gravel';
+    }
+    const snapDownRamp =
+      this.wasGrounded &&
+      this.playerVel.y <= 0 &&
+      nextY > groundY &&
+      nextY - groundY <= 0.36;
+    if (nextY <= groundY || snapDownRamp) {
       if (!this.wasGrounded && this.playerVel.y < -6.2 && this.activePreset === 'desert_warrior') {
         // Real Mixamo Jump Down landing animation + dust shockwave after vault/big jump!
         this.playClipById('jump_down', 0.08, true, 1.55);
@@ -4495,12 +4631,16 @@ export class ShooterSceneManager {
         this.playHud.activeAction = 'هبوط تكتيكي';
         this.playHud.stateName = 'jump_down';
         this.vfx.spawnShockwave(this.playerPos, 0xf59e0b, 2.0);
+        this.vfx.spawnKickDust(new THREE.Vector3(this.playerPos.x, groundY + 0.28, this.playerPos.z), 1.55, 0xe8dcc8, 0.32);
       }
-      this.playerPos.y = 0;
+      this.playerPos.y = groundY;
       this.playerVel.y = 0;
       this.playerGrounded = true;
     } else {
       this.playerPos.y = nextY;
+      if (this.playerPos.y > groundY + 0.36) {
+        this.playerGrounded = false;
+      }
     }
     this.wasGrounded = this.playerGrounded;
 
@@ -4508,7 +4648,11 @@ export class ShooterSceneManager {
       this.charWrapper.position.copy(this.playerPos);
       this.charWrapper.rotation.y = this.playerYaw;
     }
-    this.contactShadow.position.set(this.playerPos.x, 0.008, this.playerPos.z);
+    this.contactShadow.position.set(this.playerPos.x, groundY + 0.008, this.playerPos.z);
+
+    if (this.dustPoints && this.customWorldGroup.visible) {
+      this.dustPoints.rotation.y += dt * 0.012;
+    }
 
     // State Machine locomotion selection when not locked by attack/reload/block/death
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -4531,6 +4675,14 @@ export class ShooterSceneManager {
           this.sectorSurface,
           horizSpeed > 5.4 ? 0.78 : this.virtualCrouch ? 0.32 : 0.56,
         );
+        if (horizSpeed > 5.4) {
+          this.vfx.spawnKickDust(
+            new THREE.Vector3(this.playerPos.x, 0.2, this.playerPos.z),
+            0.78,
+            this.sectorSurface === 'asphalt' ? 0xcfd4dc : this.sectorSurface === 'grass' ? 0xc9d6be : 0xe6d6bc,
+            0.22,
+          );
+        }
       }
     } else {
       this.footstepAccum = 0.65;
@@ -4737,7 +4889,7 @@ export class ShooterSceneManager {
     // Brief Tekken hit-stop micro-freeze on real melee impact for visceral contact weight!
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
-      this.vfx.update(dt);
+      this.vfx.update(dt, this.camera);
       this.renderer.render(this.scene, this.camera);
       this.pacer.schedule(this.tick);
       return;
@@ -4886,7 +5038,7 @@ export class ShooterSceneManager {
       this.updatePlayMode(dt);
     }
 
-    this.vfx.update(dt);
+    this.vfx.update(dt, this.camera);
     this.renderer.render(this.scene, this.camera);
     this.pacer.schedule(this.tick);
   };

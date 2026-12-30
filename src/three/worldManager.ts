@@ -17,8 +17,14 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  buildBattlefieldLevel,
+  type ElevatedSurface,
+} from './battlefieldLevel';
+import type { MissionCoverHint } from './missionSystem';
+import type { DestructibleBarrelDef, SectorEnemyDef } from './openWorldSystem';
 
-export type WorldId = 'training_arena' | 'urban_base' | 'combat_forest' | 'ruins_valley';
+export type WorldId = 'training_arena' | 'battlefield' | 'urban_base' | 'combat_forest' | 'ruins_valley';
 
 export interface WorldSpec {
   id: WorldId;
@@ -36,6 +42,7 @@ export interface WorldSpec {
 }
 
 export const WORLD_ORDER: WorldId[] = [
+  'battlefield',
   'training_arena',
   'urban_base',
   'combat_forest',
@@ -43,6 +50,25 @@ export const WORLD_ORDER: WorldId[] = [
 ];
 
 export const WORLD_CATALOG: Record<WorldId, WorldSpec> = {
+  battlefield: {
+    id: 'battlefield',
+    nameAr: 'ميدان القتال المتكامل',
+    subtitleAr: 'طريق رئيسي، أنقاض Ruin، قافلة دبابات وشاحنات، منصات قنص مرتفعة، وبراميل وقود',
+    sourceLabelAr: 'دمج كل الأصول الحقيقية (≈19 MB)',
+    previewUrl: '/models/worlds/ruins_valley/tex/rubble_col.jpg',
+    fogColor: 0x3b2f23,
+    fogDensity: 0.0115,
+    skyColor: 0x4b3c2d,
+    groundTint: 0xd8c3a3,
+    arenaRadius: 29.0,
+    playerSpawn: { x: 0, z: -15.5, yaw: 0 },
+    spawnPoints: [
+      { x: -4.8, z: 8.6 },
+      { x: 5.2, z: 9.2 },
+      { x: 9.5, z: 12.0 },
+      { x: -6.8, z: 16.5 },
+    ],
+  },
   training_arena: {
     id: 'training_arena',
     nameAr: 'ساحة التدريب',
@@ -124,6 +150,10 @@ export interface LoadedWorldResult {
   spec: WorldSpec;
   colliders: THREE.Box3[];
   spawnPoints: THREE.Vector3[];
+  elevatedSurfaces?: ElevatedSurface[];
+  coverHints?: MissionCoverHint[];
+  barrels?: DestructibleBarrelDef[];
+  enemies?: SectorEnemyDef[];
 }
 
 interface PlacementDef {
@@ -269,6 +299,24 @@ export class WorldManager {
         spec,
         colliders: [],
         spawnPoints: spec.spawnPoints.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+      };
+    }
+
+    // Unified Battlefield Level combining Ruin-1.obj, building-a.fbx, tanks, heli, vehicles, crates & overlooks!
+    if (id === 'battlefield') {
+      const bf = await buildBattlefieldLevel(targetGroup, spec.arenaRadius, maxAnisotropy, {
+        loadGlbPrototype: (u) => this.loadGlbPrototype(u),
+        loadTilingTexture: (u, r, a, c) => this.loadTilingTexture(u, r, a, c),
+        glbCache: this.glbCache,
+      });
+      return {
+        spec,
+        colliders: bf.colliders,
+        spawnPoints: spec.spawnPoints.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+        elevatedSurfaces: bf.elevatedSurfaces,
+        coverHints: bf.coverHints,
+        barrels: bf.barrels,
+        enemies: bf.enemies,
       };
     }
 

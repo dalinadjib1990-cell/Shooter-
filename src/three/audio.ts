@@ -32,6 +32,7 @@ const DEFAULT_AUDIO_URLS: Record<string, string> = {
   punch_whoosh_hit: '/assets/aistudio/khoamthanh-punch-sound-effect-7ehhx2evi5k-500092_10c6cbeb.mp3',
   punch_heavy: '/assets/aistudio/universfield-punch-06-635893_fad4a29d.mp3',
   punch_sharp: '/assets/aistudio/soraatwod-punch-416719_d90bb392.mp3',
+  barrel_explosion: '/assets/aistudio/mixkit-epic-impact-afar-explosion-2782_92bda242.wav',
 };
 
 const FIGHT_BGM_URL = '/assets/aistudio/dragon-studio-dance-with-demons-fight-music-316548_130c770d.mp3';
@@ -40,7 +41,9 @@ export type MeleeSfxKind = 'light' | 'heavy' | 'elbow' | 'kick' | 'finisher' | '
 /**
  * Modular Shooter Audio Engine:
  * - Auto-preloads all real uploaded weapon, reload, pocket-draw/equip, shell-bounce,
- *   and impact audio clips from /assets/aistudio/ (explosion WAV & trailer scream WAV disabled).
+ *   slide/drag, and melee punch audio clips from /assets/aistudio/.
+ * - Explosion WAV is STRICTLY reserved for destructible fuel barrels (NEVER punches/kicks/targets).
+ * - Trailer scream WAV is intentionally unused in gameplay.
  * - User-uploaded custom audio files override any built-in slot cleanly.
  * - Keeps procedural Web Audio fallbacks if decoding fails before user gesture.
  */
@@ -589,6 +592,23 @@ export class ShooterAudio {
     src.stop(now + 0.17);
   }
 
+  /** Plays the real uploaded dragging/sliding MP3 (magiaz-arrastando) strictly for tactical ground slide */
+  public playSlide(): void {
+    this.ensureContext();
+    if (
+      this.playAsset('gear_drag', {
+        offset: 0.04,
+        duration: 0.52,
+        volume: 0.55,
+        playbackRate: 1.05 + Math.random() * 0.08,
+        fadeOut: 0.16,
+      })
+    ) {
+      return;
+    }
+    this.playDodgeWhoosh();
+  }
+
   // --- Low-Volume Streaming Fight Music (HTMLAudioElement avoids decoding 7.5MB MP3 into RAM) ---
   private ensureBgmElement(): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
@@ -892,7 +912,12 @@ export class ShooterAudio {
     src.start(now, Math.random() * 0.2, 0.11);
   }
 
+  /** STRICTLY for destructible fuel barrel explosions — never called on punches, kicks, or regular kills */
   public playBarrelExplosion(): void {
+    this.ensureContext();
+    if (this.playAsset('barrel_explosion', { volume: 0.78, playbackRate: 1.0, fadeOut: 0.35 })) {
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
