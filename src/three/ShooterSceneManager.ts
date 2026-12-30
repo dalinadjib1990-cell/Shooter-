@@ -196,7 +196,14 @@ export class ShooterSceneManager {
   // Dynamic Crouch Hide (0) <-> Peek Over Cover (1) blend & camera pull-in state
   private coverPeekBlend = 0;
   private coverPeekLiftY = 0;
+  private stablePeekSide: 'left' | 'right' | 'center' | 'none' = 'none';
+  private peekSideCooldown = 0;
   private smoothCamDist = 5.2;
+  // Isolated Recoil & Camera Shake offsets (applied POST-pose / POST-raycast -> ZERO feedback loop!)
+  private weaponRecoilPitch = 0;
+  private readonly _cleanCamPos = new THREE.Vector3();
+  private readonly _cleanCamTarget = new THREE.Vector3();
+  private readonly _camShakeOffset = new THREE.Vector3();
   private readonly _camRayDir = new THREE.Vector3();
   private readonly _camRayHit = new THREE.Vector3();
   private readonly _camPullRay = new THREE.Ray();
@@ -1008,10 +1015,15 @@ export class ShooterSceneManager {
         activeClip: fb.clip,
       }));
 
-      // Register anatomically safe procedural clips for tactical states missing from Mixamo FBX pack
+      // Register anatomically safe procedural clips (multiplied onto REAL Mixamo rest quaternions!)
+      const restQuats = new Map<string, THREE.Quaternion>();
+      loaded.rig.bones.forEach((data, name) => {
+        restQuats.set(name, data.localQuat.clone());
+      });
       const suppClips = buildTacticalSupplementalClips(
         loaded.rig.allBoneNames,
         this.restHipsPosition.y,
+        restQuats,
       );
       const suppMeta: Array<[keyof typeof suppClips, string, AnimationSlot]> = [
         ['proc_vault', 'تخطي حاجز (تكتيكي)', 'jump'],
@@ -2000,6 +2012,10 @@ export class ShooterSceneManager {
       this.smoothFootGroundOffset = 0;
       this.coverPeekBlend = 0;
       this.coverPeekLiftY = 0;
+      this.stablePeekSide = 'none';
+      this.peekSideCooldown = 0;
+      this.weaponRecoilPitch = 0;
+      this._camShakeOffset.set(0, 0, 0);
       this.smoothCamDist = 5.2;
       if (this.charModel) {
         this.charModel.position.y = 0;
@@ -2460,6 +2476,8 @@ export class ShooterSceneManager {
     this.activeCover = null;
     this.coverDashTarget = null;
     this.coverSlideOffset = 0;
+    this.stablePeekSide = 'none';
+    this.peekSideCooldown = 0;
     this.autoCoverCooldown = 1.15;
     this.playHud.inCover = false;
     this.playHud.coverPeeking = false;
@@ -4142,25 +4160,38 @@ export class ShooterSceneManager {
       this.magAmmoMap[this.weaponId] = curAmmo - 1;
       this.syncAmmoHud();
       this.shootCooldown = this.virtualAim ? spec.fireRate * 0.92 : spec.fireRate;
-      this.actionLockTimer = Math.max(0.08, Math.min(0.16, spec.fireRate * 0.72));
-      this.camShake = Math.min(0.09, (this.virtualAim ? spec.shake * 0.35 : spec.shake * 0.52));
+      // Keep actionLockTimer crisp so rapid fire never traps the hero between clips
+      this.actionLockTimer = Math.max(0.06, Math.min(0.11, spec.fireRate * 0.55));
+      // Isolated visual recoil & camera shake impulses (applied POST-aim/POST-raycast -> ZERO feedback loop!)
+      const aimDamp = this.virtualAim ? 0.55 : 0.85;
+      this.weaponRecoilPitch = Math.min(0.085, this.weaponRecoilPitch + (0.022 + spec.shake * 0.16) * aimDamp);
+      this.camShake = Math.min(0.055, Math.max(this.camShake, spec.shake * 0.3 * aimDamp));
       this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
+      const isEdgePeekNow = Boolean(this.activeCover && (this.stablePeekSide === 'left' || this.stablePeekSide === 'right'));
       if (this.activeCover) {
-        const edgeRatio = this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth);
-        if (edgeRatio <= -0.58) this.heroFsm.request('cover_fire_left', true);
-        else if (edgeRatio >= 0.58) this.heroFsm.request('cover_fire_right', true);
+        if (this.stablePeekSide === 'left') this.heroFsm.request('cover_fire_left', true);
+        else if (this.stablePeekSide === 'right') this.heroFsm.request('cover_fire_right', true);
         else this.heroFsm.request('hip_fire', true);
       } else {
         this.heroFsm.request('hip_fire', true);
       }
       if (this.activePreset === 'desert_warrior') {
-        // Keep rifle_fire steady on rifles (never alternate into kneeling gunplay which jumps +44cm mid-shot!)
-        const shootClip =
-          this.weaponId === 'pistol' && (this.virtualCrouch || this.activeCover)
-            ? 'pistol_kneel'
-            : 'rifle_fire';
-        this.playClipById(shootClip, 0.08, true, this.weaponId === 'sniper' ? 0.9 : 1.15);
+        // Hold clean peek clip while firing from cover edge (NEVER rapidly snap back-and-forth into rifle_fire!)
+        if (isEdgePeekNow) {
+          this.playClipById(
+            this.stablePeekSide === 'left' ? 'proc_cover_peek_l' : 'proc_cover_peek_r',
+            0.1,
+            false,
+            1.0,
+          );
+        } else {
+          const shootClip =
+            this.weaponId === 'pistol' && (this.virtualCrouch || (this.activeCover && this.activeCover.height <= 1.02))
+              ? 'pistol_kneel'
+              : 'rifle_fire';
+          this.playClipById(shootClip, 0.08, true, this.weaponId === 'sniper' ? 0.9 : 1.15);
+        }
       } else {
         this.playSlotAction('shoot', 0.08, true);
       }
@@ -5153,14 +5184,29 @@ export class ShooterSceneManager {
       this.footstepAccum = 0.65;
     }
 
-    // Compute smart 4-sided cover peek side (left / right / center / none)
-    let peekSide: 'left' | 'right' | 'center' | 'none' = 'none';
-    if (this.activeCover) {
+    // Debounced cover peek side with hysteresis (prevents left/center/right flickering while firing!)
+    if (this.peekSideCooldown > 0) this.peekSideCooldown = Math.max(0, this.peekSideCooldown - dt);
+    const isActivelyFiringNow = this.virtualFireHold || this.shootCooldown > 0.04;
+    if (!this.activeCover) {
+      this.stablePeekSide = 'none';
+      this.peekSideCooldown = 0;
+    } else if (!isActivelyFiringNow && this.peekSideCooldown <= 0) {
       const edgeRatio = this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth);
-      if (edgeRatio <= -0.68) peekSide = 'left';
-      else if (edgeRatio >= 0.68) peekSide = 'right';
-      else peekSide = 'center';
+      let nextSide: 'left' | 'right' | 'center' = this.stablePeekSide === 'none' ? 'center' : this.stablePeekSide;
+      if (this.stablePeekSide === 'left') {
+        if (edgeRatio > -0.52) nextSide = 'center';
+      } else if (this.stablePeekSide === 'right') {
+        if (edgeRatio < 0.52) nextSide = 'center';
+      } else {
+        if (edgeRatio <= -0.72) nextSide = 'left';
+        else if (edgeRatio >= 0.72) nextSide = 'right';
+      }
+      if (nextSide !== this.stablePeekSide) {
+        this.stablePeekSide = nextSide;
+        this.peekSideCooldown = 0.28;
+      }
     }
+    const peekSide = this.stablePeekSide;
     this.playHud.coverPeekSide = peekSide;
 
     if (!this.isDeadState && !this.virtualBlock && !this.combat.isPowerCharging && this.actionLockTimer <= 0 && this.reloadTimer <= 0 && this.slideTimer <= 0) {
@@ -5447,16 +5493,35 @@ export class ShooterSceneManager {
       _camGoalTarget.z + (idealCamZ - _camGoalTarget.z) * scaleRatio,
     );
 
-    if (this.camShake > 0) {
-      this.camShake = Math.max(0, this.camShake - dt * 1.4);
-      _camGoalPos.x += (Math.random() - 0.5) * this.camShake;
-      _camGoalPos.y += (Math.random() - 0.5) * this.camShake * 0.65;
+    // Smooth clean base camera (NO shake mixed into goal state -> ZERO Aim/IK feedback loop!)
+    if (this._cleanCamPos.lengthSq() < 0.001) {
+      this._cleanCamPos.copy(_camGoalPos);
+      this._cleanCamTarget.copy(_camGoalTarget);
+    } else {
+      this._cleanCamPos.x = THREE.MathUtils.damp(this._cleanCamPos.x, _camGoalPos.x, 14, dt);
+      this._cleanCamPos.y = THREE.MathUtils.damp(this._cleanCamPos.y, _camGoalPos.y, 13, dt);
+      this._cleanCamPos.z = THREE.MathUtils.damp(this._cleanCamPos.z, _camGoalPos.z, 13, dt);
+      this._cleanCamTarget.x = THREE.MathUtils.damp(this._cleanCamTarget.x, _camGoalTarget.x, 18, dt);
+      this._cleanCamTarget.y = THREE.MathUtils.damp(this._cleanCamTarget.y, _camGoalTarget.y, 18, dt);
+      this._cleanCamTarget.z = THREE.MathUtils.damp(this._cleanCamTarget.z, _camGoalTarget.z, 18, dt);
     }
 
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 14, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camGoalPos.y, 13, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 13, dt);
-    this.camera.lookAt(_camGoalTarget);
+    // Isolated damped Camera Shake offset (applied visually AFTER base pose, decays cleanly to zero)
+    if (this.camShake > 0.0005) {
+      this.camShake = Math.max(0, this.camShake - dt * 1.8);
+      this._camShakeOffset.set(
+        (Math.random() - 0.5) * this.camShake,
+        (Math.random() - 0.5) * this.camShake * 0.6,
+        0,
+      );
+    } else {
+      this.camShake = 0;
+      this._camShakeOffset.set(0, 0, 0);
+    }
+
+    // Apply clean unshaken camera first; visual shake is applied AFTER computeCameraAimPoint in tick()
+    this.camera.position.copy(this._cleanCamPos);
+    this.camera.lookAt(this._cleanCamTarget);
 
     // Animate target drones (with real damped knockback & stagger feedback!)
     const tNow = performance.now() * 0.002;
@@ -5558,7 +5623,9 @@ export class ShooterSceneManager {
           this.activeClipId === 'pistol_kneel' ||
           this.activeClipId === 'proc_reload' ||
           this.activeClipId === 'walk_crouch_right' ||
-          this.activeClipId === 'crouch_idle');
+          this.activeClipId === 'crouch_idle' ||
+          this.activeClipId === 'proc_cover_peek_l' ||
+          this.activeClipId === 'proc_cover_peek_r');
       const targetLeftIk = armedPoseActive ? 1.0 : 0.0;
 
       const blendRate = Math.min(1, dt * 14);
@@ -5577,6 +5644,7 @@ export class ShooterSceneManager {
             this.playHud.stateName === 'weapon_fire' ||
             this.playHud.stateName === 'gunplay');
         if (this.mode === 'play') {
+          // Raycast against UNSHAKEN clean camera so recoil/shake NEVER cause an Aim/IK feedback loop!
           this.computeCameraAimPoint(this._aimPointScratch);
           this.weaponRig.getMuzzleWorldState(this._muzzleScratch, this._weaponFwdWorld);
           this._aimDirScratch.copy(this._aimPointScratch).sub(this._muzzleScratch);
@@ -5584,6 +5652,15 @@ export class ShooterSceneManager {
             this._aimDirScratch.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.25, -Math.cos(this.camOrbitYaw));
           }
           this._aimDirScratch.normalize();
+
+          // Isolated weapon recoil pitch kick (decays smoothly to 0, applied purely POST-aim!)
+          if (this.weaponRecoilPitch > 0.0005) {
+            this.weaponRecoilPitch = THREE.MathUtils.damp(this.weaponRecoilPitch, 0, 14, dt);
+            this._aimDirScratch.y = THREE.MathUtils.clamp(this._aimDirScratch.y + this.weaponRecoilPitch, -0.58, 0.62);
+            this._aimDirScratch.normalize();
+          } else {
+            this.weaponRecoilPitch = 0;
+          }
 
           if (inReload) {
             // Gently keep barrel pointed forward/downrange during reload instead of letting raw wrist clip flip it!
@@ -5600,6 +5677,11 @@ export class ShooterSceneManager {
         } else {
           this.weaponRig.alignWeaponToBothHands(0);
         }
+      }
+
+      // Now apply isolated Camera Shake visually AFTER raycast & weapon LookAt (for both firearm & melee!)
+      if (this.mode === 'play' && this._camShakeOffset.lengthSq() > 0.000001) {
+        this.camera.position.copy(this._cleanCamPos).add(this._camShakeOffset);
       }
 
       // Step 2: Analytical 2-bone LeftHandIK locking left PALM dead-center onto SupportHandAnchor!

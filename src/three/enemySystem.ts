@@ -1113,7 +1113,7 @@ export class EnemyManager {
 
     const enforceSeparation = (e: EnemyInstance) => {
       // 1) Hard enemy-vs-player minimum stopping radius (prevents Riot Shield & soldiers clipping into hero!)
-      const minPlayerSep = e.role === 'melee' ? 1.88 : 2.35;
+      const minPlayerSep = e.role === 'melee' ? 2.15 : 2.55;
       const px = e.group.position.x - playerPos.x;
       const pz = e.group.position.z - playerPos.z;
       const pDist = Math.hypot(px, pz);
@@ -1122,6 +1122,24 @@ export class EnemyManager {
         const pushZ = pDist > 0.001 ? pz / pDist : Math.cos(e.id * 1.7);
         e.group.position.x = playerPos.x + pushX * minPlayerSep;
         e.group.position.z = playerPos.z + pushZ * minPlayerSep;
+      }
+
+      // 1b) Keep armored enemies out of the immediate camera-lens-to-player foreground silhouette
+      const cpx = cameraPos.x - playerPos.x;
+      const cpz = cameraPos.z - playerPos.z;
+      const cpLen = Math.hypot(cpx, cpz);
+      if (cpLen > 0.5) {
+        const cnx = cpx / cpLen;
+        const cnz = cpz / cpLen;
+        const epX = e.group.position.x - playerPos.x;
+        const epZ = e.group.position.z - playerPos.z;
+        const alongCam = epX * cnx + epZ * cnz;
+        const sideCam = -epX * cnz + epZ * cnx;
+        if (alongCam > 0.6 && alongCam < cpLen + 0.5 && Math.abs(sideCam) < 1.1) {
+          const pushSide = sideCam >= 0 ? 1 : -1;
+          e.group.position.x += -cnz * pushSide * 0.14;
+          e.group.position.z += cnx * pushSide * 0.14;
+        }
       }
 
       // 2) Enemy-vs-enemy radial separation so squads never stack into one mesh
@@ -1426,8 +1444,8 @@ export class EnemyManager {
           continue;
         }
 
-        const meleeStopDist = Math.max(2.15, e.spec.preferredRange);
-        const meleeTooCloseDist = 1.92;
+        const meleeStopDist = Math.max(2.3, e.spec.preferredRange);
+        const meleeTooCloseDist = 2.08;
         if (dist > meleeStopDist + 0.35) {
           e.state = 'chase';
           const spd = dist > 6.5 ? e.spec.moveSpeed * 1.28 : e.spec.moveSpeed;

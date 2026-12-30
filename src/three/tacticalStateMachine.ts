@@ -146,6 +146,7 @@ function qVals(eulers: Array<[number, number, number]>): number[] {
 export function buildTacticalSupplementalClips(
   targetBoneNames: string[],
   restHipsY: number,
+  restQuats?: Map<string, THREE.Quaternion>,
 ): Record<'proc_vault' | 'proc_slide' | 'proc_cover_peek_l' | 'proc_cover_peek_r', THREE.AnimationClip> {
   const boneSet = new Set(targetBoneNames);
   const pick = (...candidates: string[]): string | null => {
@@ -158,6 +159,7 @@ export function buildTacticalSupplementalClips(
   const hips = pick('mixamorigHips', 'Hips');
   const spine = pick('mixamorigSpine', 'Spine');
   const spine1 = pick('mixamorigSpine1', 'Chest', 'UpperChest');
+  const neck = pick('mixamorigNeck', 'Neck');
   const lUpLeg = pick('mixamorigLeftUpLeg', 'LeftUpperLeg');
   const rUpLeg = pick('mixamorigRightUpLeg', 'RightUpperLeg');
   const lLeg = pick('mixamorigLeftLeg', 'LeftLowerLeg');
@@ -165,86 +167,98 @@ export function buildTacticalSupplementalClips(
   const lArm = pick('mixamorigLeftArm', 'LeftUpperArm');
   const rArm = pick('mixamorigRightArm', 'RightUpperArm');
 
+  // Multiply delta rotations onto each bone's ACTUAL rest quaternion so Mixamo bones
+  // with 180° inverted rest axes (e.g. LeftUpLeg/RightUpLeg) NEVER flip upside-down!
+  const _deltaQ = new THREE.Quaternion();
+  const _deltaE = new THREE.Euler(0, 0, 0, 'XYZ');
+  const _outQ = new THREE.Quaternion();
   const safeQuat = (bone: string | null, times: number[], eulers: Array<[number, number, number]>) => {
     if (!bone) return null;
-    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, qVals(eulers));
+    const baseQ = restQuats?.get(bone);
+    if (!baseQ) {
+      return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, qVals(eulers));
+    }
+    const vals: number[] = [];
+    for (let i = 0; i < eulers.length; i++) {
+      const [x, y, z] = eulers[i];
+      _deltaE.set(x, y, z, 'XYZ');
+      _deltaQ.setFromEuler(_deltaE);
+      _outQ.copy(baseQ).multiply(_deltaQ);
+      vals.push(_outQ.x, _outQ.y, _outQ.z, _outQ.w);
+    }
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, vals);
   };
 
   const compact = (arr: Array<THREE.KeyframeTrack | null>): THREE.KeyframeTrack[] =>
     arr.filter((t): t is THREE.KeyframeTrack => Boolean(t));
 
-  // Scale hip delta gently relative to character's REAL rest hips height (cm or meters!)
-  const hipScale = Math.abs(restHipsY) > 5 ? 10 : 0.1;
+  // Scale hip deltas accurately in Mixamo cm->rig space (desert_warrior.glb restHipsY ≈ 12.80, NOT 100!)
+  // OLD BUG: hipScale = 10 dropped hips to -1.2 (underground!).
+  const unitScale = Math.abs(restHipsY) > 5 ? restHipsY / 100.0 : 0.01;
+  const maxSafeHipDrop = -Math.abs(restHipsY) * 0.42;
+  const hipYTrack = (times: number[], cmDeltas: number[]) => {
+    if (!hips) return null;
+    const vals: number[] = [];
+    for (let i = 0; i < cmDeltas.length; i++) {
+      const dy = Math.max(maxSafeHipDrop, Math.min(Math.abs(restHipsY) * 0.45, cmDeltas[i] * unitScale));
+      vals.push(0, restHipsY + dy, 0);
+    }
+    return new THREE.VectorKeyframeTrack(`${hips}.position`, times, vals);
+  };
 
-  // 1) Vault over low obstacle (tucked hurdle over sandbags/barriers)
+  // 1) Vault over low obstacle (safe delta rotations around actual rest pose)
   const vt = [0, 0.16, 0.34, 0.56, 0.72];
   const vaultTracks = compact([
-    hips
-      ? new THREE.VectorKeyframeTrack(`${hips}.position`, vt, [
-          0, restHipsY, 0,
-          0, restHipsY + 1.8 * hipScale, 0,
-          0, restHipsY + 3.6 * hipScale, 0,
-          0, restHipsY + 1.1 * hipScale, 0,
-          0, restHipsY, 0,
-        ])
-      : null,
-    safeQuat(spine, vt, [[0.1, 0, 0], [0.58, -0.1, 0], [0.72, -0.18, 0.2], [0.3, 0, 0], [0, 0, 0]]),
-    safeQuat(lUpLeg, vt, [[0, 0, 0], [-0.95, 0, 0.25], [-1.3, 0, 0.48], [-0.55, 0, 0.15], [0, 0, 0]]),
-    safeQuat(lLeg, vt, [[0, 0, 0], [1.15, 0, 0], [1.35, 0, 0], [0.65, 0, 0], [0, 0, 0]]),
-    safeQuat(rUpLeg, vt, [[0, 0, 0], [-0.55, 0, -0.2], [-1.05, 0, -0.4], [-0.35, 0, -0.1], [0, 0, 0]]),
-    safeQuat(rLeg, vt, [[0, 0, 0], [0.9, 0, 0], [1.2, 0, 0], [0.45, 0, 0], [0, 0, 0]]),
-    safeQuat(lArm, vt, [[0.1, 0, 0.18], [-1.15, 0.2, 0.35], [-1.35, 0.1, 0.2], [-0.45, 0, 0.18], [0.1, 0, 0.16]]),
-    safeQuat(rArm, vt, [[0.1, 0, -0.18], [-0.85, -0.2, -0.35], [-0.6, -0.15, -0.5], [-0.25, 0, -0.2], [0.1, 0, -0.16]]),
+    hipYTrack(vt, [0, 14, 26, 8, 0]),
+    safeQuat(spine, vt, [[0.06, 0, 0], [0.34, -0.06, 0], [0.42, -0.1, 0.08], [0.18, 0, 0], [0, 0, 0]]),
+    safeQuat(lUpLeg, vt, [[0, 0, 0], [0.58, 0, 0.08], [0.78, 0, 0.12], [0.32, 0, 0.04], [0, 0, 0]]),
+    safeQuat(lLeg, vt, [[0, 0, 0], [-0.88, 0, 0], [-1.05, 0, 0], [-0.45, 0, 0], [0, 0, 0]]),
+    safeQuat(rUpLeg, vt, [[0, 0, 0], [0.36, 0, -0.06], [0.62, 0, -0.1], [0.22, 0, -0.03], [0, 0, 0]]),
+    safeQuat(rLeg, vt, [[0, 0, 0], [-0.62, 0, 0], [-0.85, 0, 0], [-0.32, 0, 0], [0, 0, 0]]),
+    safeQuat(lArm, vt, [[0.08, 0, 0.12], [0.52, 0.1, 0.25], [0.64, 0.08, 0.18], [0.24, 0, 0.12], [0.08, 0, 0.1]]),
+    safeQuat(rArm, vt, [[0.08, 0, -0.12], [0.46, -0.1, -0.22], [0.35, -0.08, -0.26], [0.18, 0, -0.12], [0.08, 0, -0.1]]),
   ]);
 
-  // 2) Tactical Slide (low baseball/combat slide)
+  // 2) Tactical Slide (low combat slide, hips clamped safely above floor!)
   const st = [0, 0.12, 0.44, 0.62];
   const slideTracks = compact([
-    hips
-      ? new THREE.VectorKeyframeTrack(`${hips}.position`, st, [
-          0, restHipsY, 0,
-          0, restHipsY - 3.6 * hipScale, 0,
-          0, restHipsY - 3.8 * hipScale, 0,
-          0, restHipsY, 0,
-        ])
-      : null,
-    safeQuat(spine, st, [[0.1, 0, 0], [-0.62, 0.18, 0.12], [-0.58, 0.16, 0.1], [0.05, 0, 0]]),
-    safeQuat(lUpLeg, st, [[0, 0, 0], [-1.25, 0, 0.1], [-1.2, 0, 0.08], [0, 0, 0]]),
-    safeQuat(lLeg, st, [[0, 0, 0], [0.18, 0, 0], [0.18, 0, 0], [0, 0, 0]]),
-    safeQuat(rUpLeg, st, [[0, 0, 0], [-0.75, 0.25, -0.22], [-0.72, 0.22, -0.2], [0, 0, 0]]),
-    safeQuat(rLeg, st, [[0, 0, 0], [1.42, 0, 0], [1.4, 0, 0], [0, 0, 0]]),
-    safeQuat(lArm, st, [[0.1, 0, 0.16], [-0.45, 0.15, 0.45], [-0.42, 0.15, 0.42], [0.1, 0, 0.16]]),
-    safeQuat(rArm, st, [[0.1, 0, -0.16], [-0.75, -0.18, -0.28], [-0.72, -0.18, -0.26], [0.1, 0, -0.16]]),
+    hipYTrack(st, [0, -24, -26, 0]),
+    safeQuat(spine, st, [[0.06, 0, 0], [-0.34, 0.1, 0.06], [-0.3, 0.08, 0.05], [0.04, 0, 0]]),
+    safeQuat(lUpLeg, st, [[0, 0, 0], [0.78, 0, 0.06], [0.74, 0, 0.05], [0, 0, 0]]),
+    safeQuat(lLeg, st, [[0, 0, 0], [-0.22, 0, 0], [-0.22, 0, 0], [0, 0, 0]]),
+    safeQuat(rUpLeg, st, [[0, 0, 0], [0.42, 0.08, -0.08], [0.4, 0.06, -0.06], [0, 0, 0]]),
+    safeQuat(rLeg, st, [[0, 0, 0], [-0.95, 0, 0], [-0.92, 0, 0], [0, 0, 0]]),
   ]);
 
-  // 3) Cover Peek Left & Right (subtle torso lean + weapon raise around edge!)
+  // 3) Cover Peek Left & Right (anatomically safe subtle torso lean, zero root/pelvis flip!)
+  // Lean roll capped safely at ~9° (spine) + ~4.5° (spine1); knees gently flexed with feet grounded!
   const pt = [0, 0.5, 1.0];
   const makePeek = (name: string, dirSign: number) =>
     new THREE.AnimationClip(
       name,
       1.0,
       compact([
-        hips
-          ? new THREE.VectorKeyframeTrack(`${hips}.position`, pt, [
-              0, restHipsY - 1.4 * hipScale, 0,
-              0, restHipsY - 1.2 * hipScale, 0,
-              0, restHipsY - 1.4 * hipScale, 0,
-            ])
-          : null,
+        hipYTrack(pt, [-12, -10.5, -12]),
         safeQuat(spine, pt, [
-          [0.14, 0.1 * dirSign, -0.28 * dirSign],
-          [0.16, 0.12 * dirSign, -0.3 * dirSign],
-          [0.14, 0.1 * dirSign, -0.28 * dirSign],
+          [0.08, 0.08 * dirSign, -0.15 * dirSign],
+          [0.09, 0.09 * dirSign, -0.16 * dirSign],
+          [0.08, 0.08 * dirSign, -0.15 * dirSign],
         ]),
         safeQuat(spine1, pt, [
-          [0.06, 0.12 * dirSign, -0.12 * dirSign],
-          [0.08, 0.14 * dirSign, -0.14 * dirSign],
-          [0.06, 0.12 * dirSign, -0.12 * dirSign],
+          [0.04, 0.06 * dirSign, -0.07 * dirSign],
+          [0.05, 0.07 * dirSign, -0.08 * dirSign],
+          [0.04, 0.06 * dirSign, -0.07 * dirSign],
         ]),
-        safeQuat(lUpLeg, pt, [[-0.55, 0, 0.08], [-0.55, 0, 0.08], [-0.55, 0, 0.08]]),
-        safeQuat(rUpLeg, pt, [[-0.5, 0, -0.08], [-0.5, 0, -0.08], [-0.5, 0, -0.08]]),
-        safeQuat(lLeg, pt, [[0.65, 0, 0], [0.65, 0, 0], [0.65, 0, 0]]),
-        safeQuat(rLeg, pt, [[0.62, 0, 0], [0.62, 0, 0], [0.62, 0, 0]]),
+        safeQuat(neck, pt, [
+          [-0.08, -0.06 * dirSign, 0.1 * dirSign],
+          [-0.08, -0.07 * dirSign, 0.11 * dirSign],
+          [-0.08, -0.06 * dirSign, 0.1 * dirSign],
+        ]),
+        // Subtle crouched athletic stance (multiplied onto Mixamo rest legs -> NEVER flips upside-down!)
+        safeQuat(lUpLeg, pt, [[0.32, 0.04, 0.02], [0.3, 0.04, 0.02], [0.32, 0.04, 0.02]]),
+        safeQuat(rUpLeg, pt, [[0.28, -0.04, -0.02], [0.26, -0.04, -0.02], [0.28, -0.04, -0.02]]),
+        safeQuat(lLeg, pt, [[-0.52, 0, 0], [-0.48, 0, 0], [-0.52, 0, 0]]),
+        safeQuat(rLeg, pt, [[-0.46, 0, 0], [-0.44, 0, 0], [-0.46, 0, 0]]),
       ]),
     );
 
