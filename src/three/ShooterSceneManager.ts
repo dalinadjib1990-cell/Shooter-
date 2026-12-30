@@ -254,6 +254,9 @@ export class ShooterSceneManager {
   private retargetMode: RetargetMode = 'safe';
   private studioVfxTimer = 0;
   private loadingLabel: string | null = null;
+  private loadingProgress = 0;
+  private bootReady = false;
+  private renderPaused = true;
   private lastError: string | null = null;
   private lastNotice: string | null = null;
   private touchControlsEnabled = true;
@@ -434,11 +437,11 @@ export class ShooterSceneManager {
       ((window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
         navigator.maxTouchPoints > 0 ||
         window.innerWidth <= 920);
-    // Defer bulk audio fetching briefly so splash screen & WebGL first frame paint instantaneously on mobile
+    // Defer bulk audio fetching until hero GLB & core combat clips finish on mobile networks
     if (typeof window !== 'undefined') {
       window.setTimeout(() => {
         if (!this.disposed) this.audio.preloadDefaultAssets();
-      }, 450);
+      }, 1400);
     }
 
     this.gamepad = new GamepadController((connected, name) => {
@@ -676,15 +679,26 @@ export class ShooterSceneManager {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    // Start frame-paced render loop
+    // Start frame-paced render loop (paused while opaque splash covers screen to save mobile CPU/GPU!)
     this.pacer = createFramePacer(this.renderer.getContext(), this.isSoftwareGl);
-    this.loadingLabel = 'جاري تحميل شخصيتك (القناص Hitem3d)...';
+    this.loadingLabel = 'تجهيز محارب الصحراء...';
+    this.loadingProgress = 12;
+    this.bootReady = false;
     this.emitState();
     this.pacer.schedule(this.tick);
 
-    // Boot Studio cleanly with the undistorted Hitem3d Sniper!
-    // Play Mode automatically switches to Desert Warrior with real Mixamo animations.
-    void this.loadUserUploadedSniperPack();
+    // Boot directly with Desert Warrior so tapping "ابدأ اللعب" starts INSTANTLY (no double-load of Hitem3d_sniper.glb!).
+    // Hitem3d_sniper.glb remains 100% available in Studio character switcher anytime.
+    void this.loadDesertWarriorPack();
+  }
+
+  public setRenderPaused(paused: boolean): void {
+    if (this.renderPaused === paused) return;
+    this.renderPaused = paused;
+    if (!paused && !this.disposed) {
+      this.lastTime = performance.now();
+      this.pacer.schedule(this.tick);
+    }
   }
 
   private buildArena(): void {
@@ -884,7 +898,8 @@ export class ShooterSceneManager {
   public async loadDesertWarriorPack(): Promise<void> {
     if (this.desertWarriorLoading) return;
     this.desertWarriorLoading = true;
-    this.loadingLabel = 'جاري تحميل محارب الصحراء والخامات الواقعية (1.8 MB)...';
+    this.loadingLabel = 'جاري تحميل محارب الصحراء والخامات...';
+    this.loadingProgress = Math.max(this.loadingProgress, 18);
     this.lastError = null;
     this.lastNotice = null;
     this.emitState();
@@ -894,6 +909,9 @@ export class ShooterSceneManager {
         loadDesertWarriorCharacter(this.doubleSided, this.maxAnisotropy, 1.82),
         loadDesertWarriorManifest(),
       ]);
+      this.loadingProgress = 52;
+      this.loadingLabel = 'تجهيز الهيكل العظمي والأسلحة...';
+      this.emitState();
 
       if (this.disposed) {
         disposeObject3D(loaded.wrapper);
@@ -1024,12 +1042,19 @@ export class ShooterSceneManager {
 
       // Preload core animations so first combat, armed walking, firing, and drawing feel instantaneous
       const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'jump'];
+      this.loadingProgress = 64;
+      this.loadingLabel = 'تحميل حركات القتال الأساسية...';
+      this.emitState();
+      let doneCore = 0;
       await Promise.all(
         coreIds.map(async (id) => {
           const rec = this.clipRecords.find((r) => r.item.id === id);
           if (rec && rec.manifestEntry) {
             await this.ensureClipLoaded(rec);
           }
+          doneCore++;
+          this.loadingProgress = 64 + Math.round((doneCore / coreIds.length) * 32);
+          if (!this.disposed) this.emitState();
         }),
       );
 
@@ -1100,12 +1125,14 @@ export class ShooterSceneManager {
         this.setCameraPreset('iso');
       }
 
+      this.loadingProgress = 100;
+      this.bootReady = true;
       this.loadingLabel = null;
       this.desertWarriorLoading = false;
-      this.lastNotice = `تم تجهيز محارب الصحراء (34 عظمة Mixamo، ${manifest.length} حركة حقيقية) — جاري تجهيز باقي الحركات للانتقال الفوري.`;
+      this.lastNotice = `تم تجهيز محارب الصحراء (34 عظمة Mixamo، ${manifest.length} حركة حقيقية) — جاهز للعب.`;
       this.emitState();
 
-      // Background-preload ALL remaining lightweight Mixamo JSON clips (batched) for 0ms instant switching!
+      // Background-preload ALL remaining lightweight Mixamo JSON clips (gentle batched yield for mobile smoothness)
       const loadedSet = new Set(coreIds);
       const remaining = this.clipRecords.filter(
         (r) => r.manifestEntry && !r.activeClip && !loadedSet.has(r.item.id),
@@ -1113,6 +1140,7 @@ export class ShooterSceneManager {
       void this.preloadClipsInBackground(remaining);
     } catch (err) {
       this.loadingLabel = null;
+      this.loadingProgress = 0;
       this.desertWarriorLoading = false;
       this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل محارب الصحراء.';
       // Graceful fallback to sniper pack
@@ -1121,11 +1149,12 @@ export class ShooterSceneManager {
   }
 
   private async preloadClipsInBackground(records: StoredClipRecord[]): Promise<void> {
-    const batchSize = 6;
+    const batchSize = 4;
     for (let i = 0; i < records.length; i += batchSize) {
       if (this.disposed || this.activePreset !== 'desert_warrior') return;
       const batch = records.slice(i, i + batchSize);
       await Promise.all(batch.map((rec) => this.ensureClipLoaded(rec)));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 65));
     }
     if (!this.disposed && this.activePreset === 'desert_warrior') {
       this.emitState();
@@ -2075,10 +2104,13 @@ export class ShooterSceneManager {
 
     this.playHud.worldLoading = true;
     this.loadingLabel = `جارٍ الدخول إلى قطاع: ${spec.nameAr}...`;
+    this.loadingProgress = 18;
     this.emitState();
 
     try {
       const worldRes = await this.worldManager.loadWorld(spec.worldId, this.customWorldGroup, this.maxAnisotropy);
+      this.loadingProgress = 68;
+      this.emitState();
       this.activeWorldId = spec.worldId;
       this.worldColliders = worldRes.colliders;
       this.elevatedSurfaces = worldRes.elevatedSurfaces ?? [];
@@ -2177,6 +2209,7 @@ export class ShooterSceneManager {
     } finally {
       this.playHud.worldLoading = false;
       this.loadingLabel = null;
+      this.loadingProgress = 100;
       this.emitState();
     }
   }
@@ -2296,10 +2329,13 @@ export class ShooterSceneManager {
 
     this.playHud.worldLoading = true;
     this.loadingLabel = `جارٍ تجهيز المهمة: ${spec.nameAr}...`;
+    this.loadingProgress = 18;
     this.emitState();
 
     try {
       const worldRes = await this.worldManager.loadWorld(spec.worldId, this.customWorldGroup, this.maxAnisotropy);
+      this.loadingProgress = 70;
+      this.emitState();
       this.activeWorldId = spec.worldId;
       this.worldColliders = worldRes.colliders;
       this.elevatedSurfaces = worldRes.elevatedSurfaces ?? [];
@@ -2371,6 +2407,7 @@ export class ShooterSceneManager {
     } finally {
       this.playHud.worldLoading = false;
       this.loadingLabel = null;
+      this.loadingProgress = 100;
       this.emitState();
     }
   }
@@ -2487,11 +2524,15 @@ export class ShooterSceneManager {
     const spec = WORLD_CATALOG[id];
     this.playHud.worldLoading = true;
     this.loadingLabel = `جارٍ تحميل عالم: ${spec.nameAr}...`;
+    this.loadingProgress = 16;
     this.lastError = null;
     this.emitState();
 
     try {
       const result = await this.worldManager.loadWorld(id, this.customWorldGroup, this.maxAnisotropy);
+      this.loadingProgress = 68;
+      this.loadingLabel = `نشر العناصر والأعداء: ${spec.nameAr}...`;
+      this.emitState();
       this.activeWorldId = id;
       this.worldColliders = result.colliders;
       this.elevatedSurfaces = result.elevatedSurfaces ?? [];
@@ -2586,6 +2627,7 @@ export class ShooterSceneManager {
     } finally {
       this.playHud.worldLoading = false;
       this.loadingLabel = null;
+      this.loadingProgress = 100;
       this.emitState();
     }
   }
@@ -4878,6 +4920,7 @@ export class ShooterSceneManager {
 
   private readonly tick = (): void => {
     if (this.disposed) return;
+    if (this.renderPaused) return;
 
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
@@ -5213,6 +5256,8 @@ export class ShooterSceneManager {
       mode: this.mode,
       isSoftwareGl: this.isSoftwareGl,
       loadingLabel: this.loadingLabel,
+      loadingProgress: this.loadingProgress,
+      bootReady: this.bootReady,
       playHud: { ...this.playHud },
       lastError: this.lastError,
       lastNotice: this.lastNotice,

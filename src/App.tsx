@@ -164,6 +164,11 @@ export default function App() {
     };
   }, []);
 
+  // Pause background 3D rendering while the opaque splash covers the screen to save mobile CPU/GPU
+  useEffect(() => {
+    managerRef.current?.setRenderPaused(splashOpen);
+  }, [splashOpen, snapshot?.bootReady]);
+
   // Keyboard shortcut 'H' to collapse/expand bottom dock
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -791,11 +796,25 @@ export default function App() {
         </div>
       )}
 
-      {/* Centered Loading Indicator while Hitem3d sniper model loads */}
-      {snapshot?.loadingLabel && (
+      {/* Centered Loading Progress Bar for world/mission/character transitions */}
+      {!splashOpen && snapshot?.loadingLabel && (
         <div className="fixed inset-0 z-40 flex items-center justify-center pointer-events-none px-4">
-          <div className="px-5 py-3 rounded-xl bg-[rgba(14,18,26,0.95)] border border-amber-500/45 text-xs sm:text-sm font-semibold text-amber-200 shadow-2xl text-center">
-            {snapshot.loadingLabel}
+          <div className="w-full max-w-xs px-5 py-4 rounded-2xl bg-[rgba(12,16,24,0.96)] border border-amber-500/45 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 text-xs font-bold mb-2">
+              <span className="text-amber-200 truncate">{snapshot.loadingLabel}</span>
+              <span className="font-mono text-white shrink-0">
+                {Math.max(0, Math.min(100, Math.round(snapshot.loadingProgress || 0)))}%
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-200 ease-out"
+                style={{
+                  width: `${Math.max(8, Math.min(100, Math.round(snapshot.loadingProgress || 12)))}%`,
+                  background: 'linear-gradient(90deg, #f59e0b, #a855f7)',
+                }}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -921,6 +940,9 @@ export default function App() {
             setMissionsOpen(true);
           }}
           onOpenStudio={handleOpenStudioFromSplash}
+          loadingProgress={snapshot?.loadingProgress ?? 6}
+          loadingLabel={snapshot?.loadingLabel ?? 'جارٍ تشغيل المحرك...'}
+          bootReady={Boolean(snapshot?.bootReady)}
           isInstalled={pwa.isInstalled}
           isIOS={pwa.isIOS}
           showInstallGuide={pwa.showGuide}

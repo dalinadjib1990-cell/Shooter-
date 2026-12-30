@@ -1,9 +1,10 @@
-const CACHE_NAME = 'shooter-3d-shell-v2';
+const CACHE_NAME = 'shooter-3d-shell-v3';
 const STATIC_URLS = [
   '/manifest.webmanifest',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/apple-touch-icon.png',
+  '/assets/splash-cover.jpg',
 ];
 
 function fetchWithTimeout(request, timeoutMs = 4500) {

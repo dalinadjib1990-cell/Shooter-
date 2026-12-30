@@ -14,6 +14,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" as="image" href="/assets/splash-cover.jpg" fetchpriority="high" />
     <title>Shooter 3D — استوديو الشخصيات وتكييف الحركات</title>
     <meta name="description" content="استوديو ثلاثي الأبعاد لاستيراد الشخصيات بدون تشوه وتكييف الحركات وتجربة لعبة Shooter 3D مع مؤثرات بصرية وتصدير سكربتات Unity." />
     <meta property="og:title" content="Shooter 3D — استوديو الشخصيات وتكييف الحركات" />
@@ -35,9 +36,24 @@
         rel="stylesheet"
       />
     </noscript>
+    <style>
+      @keyframes s3dBootSlide {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(220%); }
+      }
+    </style>
   </head>
   <body class="bg-[#0c0f14] text-[#f3f5f8] overflow-hidden select-none">
-    <div id="root"></div>
+    <div id="root">
+      <div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle at 50% 42%,#1f1535 0%,#0b0e15 58%,#06070b 100%);color:#f3f5f8;font-family:system-ui,-apple-system,sans-serif;direction:rtl">
+        <img src="/pwa-192x192.png" alt="Shooter 3D" width="84" height="84" style="border-radius:18px;box-shadow:0 12px 36px rgba(139,92,246,0.35)" />
+        <div style="font-size:18px;font-weight:800;letter-spacing:0.02em">Shooter 3D — محارب الصحراء</div>
+        <div style="width:220px;max-width:74vw;height:6px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden;position:relative">
+          <div style="position:absolute;top:0;bottom:0;left:0;width:44%;border-radius:999px;background:linear-gradient(90deg,#f59e0b,#a855f7);animation:s3dBootSlide 1.15s ease-in-out infinite"></div>
+        </div>
+        <div style="font-size:12px;color:#cbd5e1">جارٍ تشغيل المحرك...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

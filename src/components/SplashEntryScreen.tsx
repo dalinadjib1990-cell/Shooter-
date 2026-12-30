@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Download, Flag, Play, Share, Smartphone, Volume2, VolumeX, Wrench, X } from 'lucide-react';
 
-const COVER_ART_URL = '/assets/aistudio/file_000000006c1491fdb36bddd4aa67087e_6eba7421.png';
+const COVER_ART_URL = '/assets/splash-cover.jpg';
 
 interface SplashEntryScreenProps {
   musicOn: boolean;
@@ -10,6 +10,9 @@ interface SplashEntryScreenProps {
   onStartPlay: () => void;
   onOpenMissions?: () => void;
   onOpenStudio: () => void;
+  loadingProgress: number;
+  loadingLabel: string | null;
+  bootReady: boolean;
   isInstalled: boolean;
   isIOS: boolean;
   showInstallGuide: boolean;
@@ -24,6 +27,9 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
   onStartPlay,
   onOpenMissions,
   onOpenStudio,
+  loadingProgress,
+  loadingLabel,
+  bootReady,
   isInstalled,
   isIOS,
   showInstallGuide,
@@ -31,6 +37,7 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
   onCloseInstallGuide,
 }) => {
   const unlockedRef = useRef(false);
+  const clampedPct = Math.max(0, Math.min(100, Math.round(loadingProgress)));
 
   // Attempt waiting music autoplay immediately on mount, and fallback cleanly on first gesture
   useEffect(() => {
@@ -53,20 +60,23 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
       onPointerDown={handleFirstGesture}
       className="fixed inset-0 z-50 flex flex-col items-center justify-end overflow-hidden bg-[#08090e] select-none"
     >
-      {/* Atmospheric full-bleed backdrop fill (prevents black bars on wide landscape phones) */}
-      <img
-        src={COVER_ART_URL}
-        alt=""
+      {/* Zero-cost radial atmospheric glow backdrop (no duplicate blurred image on mobile GPU!) */}
+      <div
         aria-hidden="true"
-        className="absolute inset-0 w-full h-full object-cover scale-110 opacity-30 pointer-events-none"
-        style={{ filter: 'blur(18px) saturate(1.15)' }}
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 42%, rgba(124,58,237,0.28) 0%, rgba(17,19,32,0.92) 56%, rgba(8,9,14,1) 100%)',
+        }}
       />
 
-      {/* Crisp centered custom cover artwork (zero cropping on both portrait & landscape!) */}
+      {/* Crisp centered custom cover artwork (optimized JPEG, zero cropping!) */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <img
           src={COVER_ART_URL}
           alt="SHOOTER 3D"
+          decoding="async"
+          fetchPriority="high"
           className="w-full h-full object-contain max-h-screen"
         />
       </div>
@@ -115,6 +125,27 @@ export const SplashEntryScreen: React.FC<SplashEntryScreenProps> = ({
             <span>تثبيت على الهاتف</span>
           </button>
         )}
+      </div>
+
+      {/* Live Entry Progress Bar */}
+      <div className="relative z-10 w-full max-w-md px-5 mb-3">
+        <div className="flex items-center justify-between text-[11px] font-bold mb-1.5 px-0.5">
+          <span className={bootReady ? 'text-emerald-300' : 'text-amber-200'}>
+            {bootReady ? 'جاهز للانطلاق ⚡' : loadingLabel || 'جارٍ تجهيز اللعبة...'}
+          </span>
+          <span className="font-mono text-white/90">{bootReady ? '100%' : `${clampedPct}%`}</span>
+        </div>
+        <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden border border-white/10">
+          <div
+            className="h-full rounded-full transition-all duration-300 ease-out"
+            style={{
+              width: `${bootReady ? 100 : Math.max(8, clampedPct)}%`,
+              background: bootReady
+                ? 'linear-gradient(90deg, #10b981, #34d399)'
+                : 'linear-gradient(90deg, #f59e0b, #a855f7)',
+            }}
+          />
+        </div>
       </div>
 
       {/* Bottom Action Bar */}

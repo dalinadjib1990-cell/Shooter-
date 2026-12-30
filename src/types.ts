@@ -439,6 +439,8 @@ export interface SceneSnapshot {
   mode: AppMode;
   isSoftwareGl: boolean;
   loadingLabel: string | null;
+  loadingProgress: number;
+  bootReady: boolean;
   playHud: PlayHudState;
   lastError: string | null;
   lastNotice: string | null;
