@@ -453,12 +453,12 @@ export default function App() {
           {/* Minimal Top-Center Single-Line HUD Strip (HP + Score + Enemies + Ammo) */}
           <div
             dir="ltr"
-            className="fixed top-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1 rounded-full bg-[rgba(10,14,22,0.68)] border border-white/12 tabular-nums"
+            className="fixed top-2 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1 rounded-full bg-[rgba(10,14,22,0.72)] border border-white/12 tabular-nums"
           >
             {/* HP Bar */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <Heart className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <div className="w-16 sm:w-22 h-2 rounded-full bg-white/15 overflow-hidden">
+              <div className="w-12 sm:w-20 h-2 rounded-full bg-white/15 overflow-hidden">
                 <div
                   className={`h-full transition-all duration-150 ${
                     snapshot.playHud.health > 40 ? 'bg-emerald-400' : 'bg-rose-500'
@@ -774,6 +774,10 @@ export default function App() {
               onSetGamepadBinding={(a, idx) => managerRef.current?.setGamepadBinding(a, idx)}
               onSetGamepadDeadZone={(dz) => managerRef.current?.setGamepadDeadZone(dz)}
               onResetGamepadBindings={() => managerRef.current?.resetGamepadBindings()}
+              onToggleAimAssist={() => {
+                const mgr = managerRef.current;
+                if (mgr) mgr.setAimAssistEnabled(!mgr.getAimAssistEnabled());
+              }}
             />
           )}
         </>

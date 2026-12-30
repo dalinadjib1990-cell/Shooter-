@@ -593,8 +593,10 @@ export function attachDesertWarriorWeapons(
 
     rightHandBone.getWorldQuaternion(_parentWorldQuat);
 
-    // Build exact world basis: +Z barrel = targetDirWorld, +Y optics = worldUp projected
+    // Build exact world basis: +Z barrel = targetDirWorld (pitch clamped to prevent neck/chest flips), +Y optics = worldUp projected
     _zAxis.copy(targetDirWorld).normalize();
+    _zAxis.y = THREE.MathUtils.clamp(_zAxis.y, -0.58, 0.62);
+    _zAxis.normalize();
     _xAxis.crossVectors(_worldUp, _zAxis);
     if (_xAxis.lengthSq() < 0.0001) {
       _xAxis.set(1, 0, 0);
@@ -608,13 +610,13 @@ export function attachDesertWarriorWeapons(
     // Convert desired world rotation into RightHand local space
     _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
 
-    // Safety clamp so gun never snaps unnaturally through the wrist (max 68 deg from natural grip)
+    // Safety clamp so gun never flips across the chest/neck (max 56 deg from natural grip)
     _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
     const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
-    const clampedWeight = angleDiff > 1.2 ? w * (1.2 / angleDiff) : w;
+    const clampedWeight = angleDiff > 0.98 ? w * (0.98 / angleDiff) : w;
 
     _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
-    firearmHandPivot.quaternion.slerp(_baseQuat, 0.42);
+    firearmHandPivot.quaternion.slerp(_baseQuat, 0.45);
   };
 
   const alignWeaponToBothHands = (weight: number): void => {

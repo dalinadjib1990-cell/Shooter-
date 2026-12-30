@@ -243,12 +243,20 @@ export async function loadDesertWarriorAnimClip(
 
       const f0y = tr.values[1];
       const isDeathClip = /death|dying/i.test(entry.id);
+      const isAbsoluteCrouchClip =
+        entry.id === 'pistol_kneel' ||
+        entry.id === 'crouch_idle' ||
+        entry.id === 'walk_crouch_right' ||
+        entry.id === 'gunplay';
       const maxDropY = -restHipsPosition.y * (isDeathClip ? 0.92 : 0.56);
+      const unitScale = restHipsPosition.y / 100.0;
       const out = new Float32Array(tr.values.length);
       for (let i = 0; i < tr.values.length; i += 3) {
         out[i] = restHipsPosition.x;
-        const deltaY = tr.values[i + 1] - f0y;
-        const clampedDelta = Math.max(maxDropY, Math.min(restHipsPosition.y * 1.15, deltaY));
+        const deltaY = isAbsoluteCrouchClip
+          ? (tr.values[i + 1] - 100.0) * unitScale
+          : (tr.values[i + 1] - f0y) * unitScale;
+        const clampedDelta = Math.max(maxDropY, Math.min(restHipsPosition.y * 0.65, deltaY));
         out[i + 1] = preserveVerticalHip
           ? restHipsPosition.y + clampedDelta
           : restHipsPosition.y;

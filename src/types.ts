@@ -403,6 +403,7 @@ export interface PlayHudState {
   sectorSideObjAr?: string;
   nearbyGateLabelAr?: string;
   nearbyGateSectorId?: string;
+  aimAssistEnabled?: boolean;
 }
 
 export interface PoseReport {

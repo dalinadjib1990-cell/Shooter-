@@ -65,6 +65,8 @@ interface MobileTouchControlsProps {
   onSetGamepadBinding: (action: GamepadAction, btnIdx: number) => void;
   onSetGamepadDeadZone: (dz: number) => void;
   onResetGamepadBindings: () => void;
+  // Optional Soft Lock / Aim Assist toggle
+  onToggleAimAssist?: () => void;
 }
 
 export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
@@ -105,6 +107,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onSetGamepadBinding,
   onSetGamepadDeadZone,
   onResetGamepadBindings,
+  onToggleAimAssist,
 }) => {
   const padRef = useRef<HTMLDivElement | null>(null);
   const knobRef = useRef<HTMLDivElement | null>(null);
@@ -281,8 +284,8 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
           }`}
           aria-label="تبديل وضع القتال"
         >
-          <span className="sm:hidden">{isArmed ? 'سلاح' : 'يدوي'}</span>
-          <span className="hidden sm:inline">{isArmed ? `سلاح: ${WEAPON_SPECS[weaponId].shortAr}` : 'قتال يدوي'}</span>
+          <span className="lg:hidden">{isArmed ? 'سلاح' : 'يدوي'}</span>
+          <span className="hidden lg:inline">{isArmed ? `سلاح: ${WEAPON_SPECS[weaponId].shortAr}` : 'قتال يدوي'}</span>
           <span className="opacity-75 mr-1">⇄</span>
         </button>
 
@@ -542,6 +545,26 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
             </div>
             <input type="range" min={0} max={0.4} step={0.02} value={musicVolume} onChange={(e) => onMusicVolumeChange(Number(e.target.value))} className="accent-sky-400 h-1.5" />
           </label>
+
+          {onToggleAimAssist && (
+            <button
+              type="button"
+              onClick={onToggleAimAssist}
+              className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                hud.aimAssistEnabled !== false
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-white/5 border-white/15 text-slate-300'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <Crosshair className="w-3.5 h-3.5" />
+                مساعد التصويب (Soft Lock)
+              </span>
+              <span className="text-[10px]">
+                {hud.aimAssistEnabled !== false ? 'مفعّل' : 'متوقف'}
+              </span>
+            </button>
+          )}
 
           {/* OTG Gamepad API Section */}
           <div className="border-t border-white/10 pt-2 flex flex-col gap-1.5">

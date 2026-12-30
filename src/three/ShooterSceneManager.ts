@@ -169,12 +169,30 @@ export class ShooterSceneManager {
   private coverSlideOffset = 0;
   private coverDashTarget: CoverNode | null = null;
   private autoCoverCooldown = 0;
+  private aimAssistEnabled = (() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('sw_aim_assist_enabled') : null;
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  })();
   private lockedTargetId: string | null = null;
   private hasLockedTargetPos = false;
   private readonly _assistEye = new THREE.Vector3();
   private readonly _assistChest = new THREE.Vector3();
   private readonly _assistProj = new THREE.Vector3();
   private readonly _assistShotPos = new THREE.Vector3();
+  private readonly _screenCenter = new THREE.Vector2(0, 0);
+  private readonly _aimPointScratch = new THREE.Vector3();
+  private readonly _aimDirScratch = new THREE.Vector3();
+  private readonly _boneWorldScratch = new THREE.Vector3();
+  private readonly _groundRayOrigin = new THREE.Vector3();
+  private readonly _downDir = new THREE.Vector3(0, -1, 0);
+  private readonly _groundRaycaster = new THREE.Raycaster();
+  private readonly _wallPtScratch = new THREE.Vector3();
+  private smoothFootGroundOffset = 0;
+  private currentGroundY = 0;
   private readonly coverMarkerMesh: THREE.Mesh;
   private activeMissionId: MissionId | null = null;
   private missionWaveIndex = 0;
@@ -408,6 +426,7 @@ export class ShooterSceneManager {
     activeWorldId: 'training_arena',
     worldLoading: false,
     lastHitHeadshot: false,
+    aimAssistEnabled: true,
   };
 
   private createInitialMagAmmo(): Record<WeaponId, number> {
@@ -722,6 +741,7 @@ export class ShooterSceneManager {
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.005;
     floor.receiveShadow = true;
+    floor.userData.isGroundFloor = true;
     this.arenaGroup.add(floor);
 
     const concreteMat = new THREE.MeshStandardMaterial({
@@ -1955,6 +1975,7 @@ export class ShooterSceneManager {
       this.playHud.activeWorldId = this.activeWorldId;
       this.playHud.enemiesAlive = this.enemyManager.aliveCount;
       this.playHud.enemiesTotal = this.enemyManager.enemies.length;
+      this.playHud.aimAssistEnabled = this.aimAssistEnabled;
     } else {
       this.studioGroup.visible = true;
       this.arenaGroup.visible = false;
@@ -1969,6 +1990,10 @@ export class ShooterSceneManager {
       this.camera.updateProjectionMatrix();
       this.weaponRig?.resetAimAlignment();
       this.scene.fog = new THREE.FogExp2(0x0c0f14, 0.032);
+      this.smoothFootGroundOffset = 0;
+      if (this.charModel) {
+        this.charModel.position.y = 0;
+      }
       if (this.charWrapper) {
         this.charWrapper.position.set(0, 0, 0);
         this.charWrapper.rotation.set(0, 0, 0);
@@ -2521,7 +2546,6 @@ export class ShooterSceneManager {
   }
 
   private getGroundHeightAt(x: number, z: number): number {
-    if (this.elevatedSurfaces.length === 0) return 0;
     let bestY = 0;
     for (const s of this.elevatedSurfaces) {
       if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
@@ -2537,6 +2561,85 @@ export class ShooterSceneManager {
       }
     }
     return bestY;
+  }
+
+  /**
+   * Real downward Ground Check / Raycast: checks elevated ramps/platforms plus a downward
+   * raycast onto the active world/arena ground mesh so the player never floats over uneven terrain.
+   */
+  private getGroundHeightWithRaycast(x: number, z: number, refY: number): number {
+    let bestY = this.getGroundHeightAt(x, z);
+    const activeFloorGroup = this.activeWorldId === 'training_arena' ? this.arenaGroup : this.customWorldGroup;
+    this._groundRayOrigin.set(x, refY + 2.2, z);
+    this._groundRaycaster.set(this._groundRayOrigin, this._downDir);
+    this._groundRaycaster.near = 0.05;
+    this._groundRaycaster.far = 4.6;
+    const hits = this._groundRaycaster.intersectObject(activeFloorGroup, true);
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      const obj = h.object as THREE.Mesh;
+      if (!obj.isMesh || !obj.visible) continue;
+      // Ignore tall walls, barrier caps, dust particles, and vertical faces — only true walkable ground!
+      if (h.face && h.face.normal.y < 0.72 && obj.userData?.isGroundFloor !== true) continue;
+      if (h.point.y <= refY + 0.55 && h.point.y >= refY - 1.5 && h.point.y > bestY) {
+        bestY = h.point.y;
+        break;
+      }
+    }
+    return bestY;
+  }
+
+  /**
+   * Live foot/knee bone-to-floor clamping (runs right after mixer.update):
+   * Measures the lowest contact bone (toes/feet, and knees while kneeling/in cover)
+   * and smoothly shifts charModel.position.y so the hero's feet NEVER float in mid-air
+   * or sink below groundY regardless of which Mixamo clip is playing!
+   */
+  private snapHeroFeetToGround(groundY: number, dt: number): void {
+    if (!this.charModel || !this.charRig) return;
+    const isAirborne = !this.playerGrounded || this.activeClipId === 'jump';
+    if (isAirborne || this.isDeadState) {
+      this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, 0, 12, dt);
+      this.charModel.position.y = this.smoothFootGroundOffset;
+      return;
+    }
+
+    // Include knee bones when crouching/kneeling/in cover so kneeling clips sit firmly on the floor
+    const includeKnees =
+      Boolean(this.activeCover) ||
+      this.virtualCrouch ||
+      this.virtualCrawl ||
+      this.activeClipId === 'pistol_kneel' ||
+      this.activeClipId === 'crouch_idle' ||
+      this.activeClipId === 'walk_crouch_right';
+    const boneKeys: Array<'LeftToes' | 'RightToes' | 'LeftFoot' | 'RightFoot' | 'LeftLowerLeg' | 'RightLowerLeg'> =
+      includeKnees
+        ? ['LeftToes', 'RightToes', 'LeftFoot', 'RightFoot', 'LeftLowerLeg', 'RightLowerLeg']
+        : ['LeftToes', 'RightToes', 'LeftFoot', 'RightFoot'];
+
+    this.charModel.updateMatrixWorld(true);
+    let minContactY = Infinity;
+    for (let i = 0; i < boneKeys.length; i++) {
+      const data = this.charRig.canonicalToBone.get(boneKeys[i]);
+      if (!data) continue;
+      data.bone.getWorldPosition(this._boneWorldScratch);
+      // Toe/ankle joint centers sit slightly above the physical boot sole (~0.04m)
+      const solePad = boneKeys[i].includes('Toes') ? 0.025 : boneKeys[i].includes('Foot') ? 0.075 : 0.055;
+      const contactY = this._boneWorldScratch.y - solePad;
+      if (contactY < minContactY) minContactY = contactY;
+    }
+
+    if (!Number.isFinite(minContactY)) {
+      this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, 0, 10, dt);
+      this.charModel.position.y = this.smoothFootGroundOffset;
+      return;
+    }
+
+    // Remove previously applied offset before computing the raw animation pose error
+    const rawMinY = minContactY - this.smoothFootGroundOffset;
+    const rawOffsetNeeded = THREE.MathUtils.clamp(groundY - rawMinY, -0.82, 0.32);
+    this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, rawOffsetNeeded, 20, dt);
+    this.charModel.position.y = this.smoothFootGroundOffset;
   }
 
   public async loadWorld(id: WorldId): Promise<void> {
@@ -3060,14 +3163,131 @@ export class ShooterSceneManager {
     this.setVirtualAim(!this.virtualAim);
   }
 
+  public setAimAssistEnabled(enabled: boolean): void {
+    this.aimAssistEnabled = enabled;
+    this.playHud.aimAssistEnabled = enabled;
+    try {
+      window.localStorage.setItem('sw_aim_assist_enabled', enabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    if (!enabled) {
+      this.lockedTargetId = null;
+      this.hasLockedTargetPos = false;
+      this.playHud.lockedTarget = null;
+    }
+    this.emitState();
+  }
+
+  public getAimAssistEnabled(): boolean {
+    return this.aimAssistEnabled;
+  }
+
+  /**
+   * Unified camera-center raycast: determines the TRUE single world target point under the
+   * screen center crosshair (enemies -> barrels -> target drones -> solid walls -> 60m fallback).
+   * Both weapon muzzle LookAt/IK and bullet firing rays aim strictly at this exact point!
+   */
+  private computeCameraAimPoint(out: THREE.Vector3): THREE.Vector3 {
+    this.camera.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this._screenCenter, this.camera);
+    const camOrigin = this.raycaster.ray.origin;
+    const camDir = this.raycaster.ray.direction;
+    const maxDist = this.weaponId === 'sniper' ? 75 : 55;
+    const colliders = this.getActiveColliders();
+
+    let wallDist = maxDist;
+    for (let i = 0; i < colliders.length; i++) {
+      const box = colliders[i];
+      if (box.max.y < 0.8) continue;
+      // Ignore the player's own active low cover when aiming over it
+      if (this.activeCover && box === this.activeCover.collider && this.activeCover.isLowCover) continue;
+      const hit = this.raycaster.ray.intersectBox(box, this._wallPtScratch);
+      if (hit) {
+        const d = hit.distanceTo(camOrigin);
+        if (d > 1.2 && d < wallDist) {
+          wallDist = d;
+        }
+      }
+    }
+
+    let bestDist = wallDist;
+    let foundHit = false;
+
+    // 1) Nearest unobstructed enemy hitbox under camera crosshair
+    for (let i = 0; i < this.enemyManager.enemies.length; i++) {
+      const e = this.enemyManager.enemies[i];
+      if (!e.alive) continue;
+      // Head
+      this._assistChest.set(e.group.position.x, e.group.position.y + 1.66, e.group.position.z);
+      const hAlong = this._assistEye.copy(this._assistChest).sub(camOrigin).dot(camDir);
+      if (hAlong > 1.5 && hAlong < bestDist && this.raycaster.ray.distanceToPoint(this._assistChest) < 0.36) {
+        bestDist = hAlong;
+        out.copy(this._assistChest);
+        foundHit = true;
+        continue;
+      }
+      // Chest/Torso
+      this._assistChest.set(e.group.position.x, e.group.position.y + 1.18, e.group.position.z);
+      const cAlong = this._assistEye.copy(this._assistChest).sub(camOrigin).dot(camDir);
+      if (cAlong > 1.5 && cAlong < bestDist && this.raycaster.ray.distanceToPoint(this._assistChest) < 0.72) {
+        bestDist = cAlong;
+        out.copy(this._assistChest);
+        foundHit = true;
+      }
+    }
+
+    // 2) Fuel barrels
+    for (let i = 0; i < this.fuelBarrels.length; i++) {
+      const b = this.fuelBarrels[i];
+      if (b.exploded) continue;
+      const bAlong = this._assistEye.copy(b.pos).sub(camOrigin).dot(camDir);
+      if (bAlong > 1.5 && bAlong < bestDist && this.raycaster.ray.distanceToPoint(b.pos) < 0.5) {
+        bestDist = bAlong;
+        out.copy(b.pos);
+        foundHit = true;
+      }
+    }
+
+    // 3) Target drones
+    for (let i = 0; i < this.targets.length; i++) {
+      const t = this.targets[i];
+      if (!t.alive) continue;
+      this._assistChest.set(t.group.position.x, t.group.position.y + 1.48, t.group.position.z);
+      const tAlong = this._assistEye.copy(this._assistChest).sub(camOrigin).dot(camDir);
+      if (tAlong > 1.5 && tAlong < bestDist && this.raycaster.ray.distanceToPoint(this._assistChest) < t.radius) {
+        bestDist = tAlong;
+        out.copy(this._assistChest);
+        foundHit = true;
+      }
+    }
+
+    // 4) Soft-lock assist magnet only when Aim Assist toggle is ON and target is unobstructed
+    if (!foundHit && this.aimAssistEnabled && this.hasLockedTargetPos && this.lockedTargetId) {
+      this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.48, this.playerPos.z);
+      if (hasLineOfSight(this._assistEye, this._assistShotPos, colliders, 0.9, this.activeCover?.collider)) {
+        out.copy(this._assistShotPos);
+        return out;
+      }
+    }
+
+    if (!foundHit) {
+      out.copy(camOrigin).addScaledVector(camDir, bestDist);
+      out.y = Math.max(0.25, out.y);
+    }
+    return out;
+  }
+
   /**
    * Smart Target Assist (Cover Fire inspired soft acquisition):
+   * - Respects optional `aimAssistEnabled` toggle
    * - Configurable cone around screen center (never auto-fires!)
    * - Ray-vs-AABB wall-occlusion check hides red indicator immediately behind solid walls
    * - Prioritizes screen-center angle + distance with sticky hysteresis to avoid flicker
    */
   private updateTargetAssist(): void {
-    if (this.mode !== 'play' || this.isDeadState || this.weaponClass !== 'firearm') {
+    this.playHud.aimAssistEnabled = this.aimAssistEnabled;
+    if (!this.aimAssistEnabled || this.mode !== 'play' || this.isDeadState || this.weaponClass !== 'firearm') {
       if (this.lockedTargetId !== null || this.playHud.lockedTarget) {
         this.lockedTargetId = null;
         this.hasLockedTargetPos = false;
@@ -3078,8 +3298,8 @@ export class ShooterSceneManager {
     }
 
     const colliders = this.getActiveColliders();
-    const maxRange = this.weaponId === 'sniper' ? 62 : 38;
-    const maxConeNdc = this.virtualAim ? 0.26 : 0.2;
+    const maxRange = this.weaponId === 'sniper' ? 62 : 40;
+    const maxConeNdc = this.virtualAim ? 0.34 : 0.24;
     this._assistEye.set(
       this.playerPos.x,
       this.playerPos.y + (this.activeCover && !(this.virtualAim || this.virtualFireHold) ? 1.18 : 1.56),
@@ -3109,16 +3329,16 @@ export class ShooterSceneManager {
       const eid = String(e.id);
       const ndcDist = Math.hypot(this._assistProj.x, this._assistProj.y);
       const isSticky = eid === this.lockedTargetId;
-      if (ndcDist > (isSticky ? maxConeNdc + 0.055 : maxConeNdc)) continue;
+      if (ndcDist > (isSticky ? maxConeNdc + 0.08 : maxConeNdc)) continue;
 
       // Wall-occlusion check: skip enemies hidden behind solid walls/buildings/barriers!
       if (!hasLineOfSight(this._assistEye, this._assistChest, colliders, 0.9, this.activeCover?.collider)) {
         continue;
       }
 
-      const angleScore = ndcDist * 4.0;
-      const distScore = (dist / maxRange) * 0.85;
-      const hysteresisBonus = isSticky ? -0.09 : 0;
+      const angleScore = ndcDist * 3.8;
+      const distScore = (dist / maxRange) * 0.8;
+      const hysteresisBonus = isSticky ? -0.11 : 0;
       const score = angleScore + distScore + hysteresisBonus;
 
       if (score < bestScore) {
@@ -3909,8 +4129,8 @@ export class ShooterSceneManager {
       this.magAmmoMap[this.weaponId] = curAmmo - 1;
       this.syncAmmoHud();
       this.shootCooldown = this.virtualAim ? spec.fireRate * 0.92 : spec.fireRate;
-      this.actionLockTimer = Math.max(0.18, Math.min(0.45, spec.fireRate * 1.4));
-      this.camShake = this.virtualAim ? spec.shake * 0.6 : spec.shake;
+      this.actionLockTimer = Math.max(0.08, Math.min(0.16, spec.fireRate * 0.72));
+      this.camShake = Math.min(0.09, (this.virtualAim ? spec.shake * 0.35 : spec.shake * 0.52));
       this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
       if (this.activeCover) {
@@ -3922,14 +4142,12 @@ export class ShooterSceneManager {
         this.heroFsm.request('hip_fire', true);
       }
       if (this.activePreset === 'desert_warrior') {
-        this.shootAltToggle = !this.shootAltToggle;
+        // Keep rifle_fire steady on rifles (never alternate into kneeling gunplay which jumps +44cm mid-shot!)
         const shootClip =
           this.weaponId === 'pistol' && (this.virtualCrouch || this.activeCover)
             ? 'pistol_kneel'
-            : this.virtualAim && this.shootAltToggle
-              ? 'gunplay'
-              : 'rifle_fire';
-        this.playClipById(shootClip, 0.05, true, this.weaponId === 'sniper' ? 0.95 : 1.4);
+            : 'rifle_fire';
+        this.playClipById(shootClip, 0.08, true, this.weaponId === 'sniper' ? 0.9 : 1.15);
       } else {
         this.playSlotAction('shoot', 0.08, true);
       }
@@ -3942,32 +4160,10 @@ export class ShooterSceneManager {
 
     this.audio.playShoot(this.weaponId, this.weaponClass === 'firearm');
 
-    // Orient barrel strictly toward locked unobstructed target (soft assist) OR manual camera reticle direction!
-    if (this.mode === 'play') {
-      _forward
-        .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-        .normalize();
-      if (this.hasLockedTargetPos && this.lockedTargetId) {
-        this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.48, this.playerPos.z);
-        if (hasLineOfSight(this._assistEye, this._assistShotPos, this.getActiveColliders(), 0.9, this.activeCover?.collider)) {
-          _forward.copy(this._assistShotPos).sub(this._assistEye).normalize();
-        }
-      }
-      this.playerYaw = Math.atan2(_forward.x, _forward.z);
-      this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
-    } else if (this.charWrapper) {
-      this.charWrapper.getWorldDirection(_forward).normalize();
-      if (this.facingOffsetDeg !== 0) {
-        _forward.applyAxisAngle(_up, THREE.MathUtils.degToRad(this.facingOffsetDeg));
-      }
-    } else {
-      _forward.set(0, 0, 1);
-    }
-
+    // Unified Aiming: raycast from CAMERA CENTER FIRST to obtain the exact target point,
+    // then orient BOTH the hero/muzzle LookAt AND the projectile ray straight toward that point!
     const origin = this.getMuzzleWorldPos();
-    // Alert stealthy enemies when gunfire erupts (pistols have smaller audible radius!)
     if (this.mode === 'play') {
-      this.enemyManager.alertNearby(this.playerPos, this.weaponId === 'pistol' ? 12 : 24);
       // Realistic cover peek muzzle clearance: step outward at edges or raise above low barriers (never shoots own cover!)
       if (this.activeCover) {
         const edgeRatio = this.coverSlideOffset / Math.max(0.5, this.activeCover.halfWidth);
@@ -3980,6 +4176,23 @@ export class ShooterSceneManager {
           origin.addScaledVector(this.activeCover.tangent, (edgeRatio >= 0 ? 1 : -1) * 0.32);
         }
       }
+      this.computeCameraAimPoint(this._aimPointScratch);
+      _forward.copy(this._aimPointScratch).sub(origin);
+      if (_forward.lengthSq() < 0.01) {
+        _forward.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw));
+      }
+      _forward.normalize();
+      this.playerYaw = Math.atan2(_forward.x, _forward.z);
+      this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
+      // Alert stealthy enemies when gunfire erupts (pistols have smaller audible radius!)
+      this.enemyManager.alertNearby(this.playerPos, this.weaponId === 'pistol' ? 12 : 24);
+    } else if (this.charWrapper) {
+      this.charWrapper.getWorldDirection(_forward).normalize();
+      if (this.facingOffsetDeg !== 0) {
+        _forward.applyAxisAngle(_up, THREE.MathUtils.degToRad(this.facingOffsetDeg));
+      }
+    } else {
+      _forward.set(0, 0, 1);
     }
     const muzzleTint = spec.muzzleColor ?? 0xffd27a;
     // Teal-cyan tracer (matching user's bullet-tracer-teal.gif & OpenVFX projectile.tracer) on sniper, warm brass on others
@@ -4645,9 +4858,15 @@ export class ShooterSceneManager {
         this.playerPos.z = THREE.MathUtils.damp(this.playerPos.z, goalZ, 16, dt);
         this.playerVel.x = 0;
         this.playerVel.z = 0;
-        // Face forward over cover when peeking/aiming; hug barrier smoothly otherwise
-        const threatYaw = Math.atan2(-this.activeCover.normal.x, -this.activeCover.normal.z);
-        this.playerYaw += (threatYaw - this.playerYaw) * Math.min(1, dt * 16);
+        // When peeking/aiming/firing behind cover, rotate hero cleanly toward camera/target yaw
+        // with shortest-angle wrap (never spin 360° or stay locked staring straight into the barrier!)
+        const desiredCoverYaw = isPeeking
+          ? this.camOrbitYaw + Math.PI
+          : Math.atan2(-this.activeCover.normal.x, -this.activeCover.normal.z);
+        let cDiff = desiredCoverYaw - this.playerYaw;
+        while (cDiff > Math.PI) cDiff -= Math.PI * 2;
+        while (cDiff < -Math.PI) cDiff += Math.PI * 2;
+        this.playerYaw += cDiff * Math.min(1, dt * 15);
       }
     } else if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
@@ -4724,16 +4943,16 @@ export class ShooterSceneManager {
     if (!blockedX) this.playerPos.x = nextX;
     if (!blockedZ) this.playerPos.z = nextZ;
 
-    // Soft hero-vs-enemy body separation so fighters never clip inside one another
+    // Firm hero-vs-enemy body separation matching enemySystem stopping radii (prevents Riot Shield sticking!)
     if (!this.isDeadState) {
-      const minSep = 0.98;
       for (const e of this.enemyManager.enemies) {
         if (!e.alive) continue;
+        const minSep = e.role === 'melee' ? 1.82 : 2.15;
         const ex = this.playerPos.x - e.group.position.x;
         const ez = this.playerPos.z - e.group.position.z;
         const ed = Math.hypot(ex, ez);
         if (ed > 0.001 && ed < minSep) {
-          const push = (minSep - ed) * 0.72;
+          const push = (minSep - ed) * 0.38;
           this.playerPos.x += (ex / ed) * push;
           this.playerPos.z += (ez / ed) * push;
         }
@@ -4846,7 +5065,8 @@ export class ShooterSceneManager {
     }
     this.syncBossHud();
 
-    const groundY = this.getGroundHeightAt(this.playerPos.x, this.playerPos.z);
+    const groundY = this.getGroundHeightWithRaycast(this.playerPos.x, this.playerPos.z, this.playerPos.y);
+    this.currentGroundY = groundY;
     if (this.activeWorldId === 'battlefield') {
       this.sectorSurface = Math.abs(this.playerPos.x) < 4.5 ? 'asphalt' : 'gravel';
     }
@@ -4955,7 +5175,7 @@ export class ShooterSceneManager {
               this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
               this.heroFsm.request('cover_peek_right');
             } else {
-              this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.12, false, 0.08);
+              this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'proc_armed_idle', 0.14, false, 1.0);
               this.heroFsm.request('weapon_aim');
             }
           } else if (movingInCover) {
@@ -4968,7 +5188,7 @@ export class ShooterSceneManager {
             this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
             this.heroFsm.request('cover_peek_right');
           } else {
-            this.playClipById(this.weaponClass === 'firearm' ? 'pistol_kneel' : 'crouch_idle', 0.14, false, 1.0);
+            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'crouch_idle', 0.16, false, 1.0);
             this.heroFsm.request('cover_idle');
           }
         }
@@ -5031,7 +5251,7 @@ export class ShooterSceneManager {
       } else {
         if (this.activePreset === 'desert_warrior') {
           if (this.virtualAim && this.weaponClass === 'firearm') {
-            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.14, false, 0.08);
+            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'proc_armed_idle', 0.14, false, 1.0);
           } else if (this.weaponClass === 'firearm') {
             // Crisp two-handed breathing stance so walk_rifle ALWAYS starts at full stride when moving!
             this.playClipById('proc_armed_idle', 0.16, false, 1.0);
@@ -5050,6 +5270,33 @@ export class ShooterSceneManager {
 
     // Update Smart Target Assist (soft acquisition cone + wall-occlusion check, zero auto-fire)
     this.updateTargetAssist();
+
+    // Smooth Soft Lock / Aim Assist Camera Yaw & Pitch Tracking toward the locked enemy
+    // (only active when user enables Aim Assist, holds Aim/Fire, and is NOT manually dragging!)
+    if (
+      this.aimAssistEnabled &&
+      this.hasLockedTargetPos &&
+      this.lockedTargetId &&
+      this.weaponClass === 'firearm' &&
+      (this.virtualAim || this.virtualFireHold) &&
+      !this.pointerDown
+    ) {
+      const toX = this._assistShotPos.x - this.playerPos.x;
+      const toY = this._assistShotPos.y - (this.playerPos.y + 1.48);
+      const toZ = this._assistShotPos.z - this.playerPos.z;
+      const flatDist = Math.hypot(toX, toZ);
+      if (flatDist > 1.2) {
+        // Note: camera forward vector in world is (-sin(camOrbitYaw), 0, -cos(camOrbitYaw))
+        const desiredYaw = Math.atan2(-toX, -toZ);
+        let yawDiff = desiredYaw - this.camOrbitYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        this.camOrbitYaw += yawDiff * Math.min(1, dt * 6.5);
+
+        const desiredPitch = THREE.MathUtils.clamp(Math.atan2(-toY, flatDist) + 0.14, -0.06, 0.56);
+        this.camOrbitPitch = THREE.MathUtils.damp(this.camOrbitPitch, desiredPitch, 5.5, dt);
+      }
+    }
 
     // Smooth over-the-shoulder third-person chase camera (per-weapon ADS zoom FOV!)
     const activeSpec = WEAPON_SPECS[this.weaponId];
@@ -5167,7 +5414,12 @@ export class ShooterSceneManager {
       this.mixer.update(dt);
     }
 
-    // Exact live weapon-to-hand solver + LeftHandIK + natural finger grip (runs after mixer.update in BOTH Play & Studio!)
+    // Real Ground Check bone-floor clamping: prevents floating in Cover/Crouch/Aim/Fire!
+    if (this.mode === 'play' && this.activePreset === 'desert_warrior') {
+      this.snapHeroFeetToGround(this.currentGroundY, dt);
+    }
+
+    // Exact live weapon-to-hand solver + LeftHandIK + natural finger grip (runs after mixer.update & grounding!)
     if (this.weaponRig && this.activePreset === 'desert_warrior') {
       const isArmed = this.weaponClass === 'firearm' && !this.isDeadState;
       const isPistol = this.weaponId === 'pistol';
@@ -5197,27 +5449,38 @@ export class ShooterSceneManager {
       this.smoothRightGripWeight = THREE.MathUtils.lerp(this.smoothRightGripWeight, targetRightGrip, blendRate);
       this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
 
-      // Step 1: Orient weapon socket cleanly (aimed downrange on Aim/Fire/Pistol, or natural two-hand carry on Walk/Run)
-      if (isArmed && !inReload && !inSwap) {
+      // Step 1: Unified Camera-Center Raycast -> Muzzle LookAt across ALL armed states!
+      // Keeps shotgun/rifle pointing cleanly forward even during reload/cover-exit so it NEVER flips across the chest/neck!
+      if (isArmed && !inSwap) {
         const aimingOrFiring =
           this.mode === 'play' &&
           (this.virtualAim ||
             this.virtualFireHold ||
             this.shootCooldown > 0 ||
+            Boolean(this.activeCover) ||
             this.playHud.stateName === 'weapon_fire' ||
             this.playHud.stateName === 'gunplay');
-        if (aimingOrFiring) {
-          _forward
-            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-            .normalize();
-          this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
-        } else if (!isPistol && armedPoseActive) {
-          this.weaponRig.alignWeaponToBothHands(0.92);
-        } else if (isPistol && this.mode === 'play') {
-          _forward
-            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.12, -Math.cos(this.camOrbitYaw))
-            .normalize();
-          this.weaponRig.alignActiveWeaponToward(_forward, 0.78);
+        if (this.mode === 'play') {
+          this.computeCameraAimPoint(this._aimPointScratch);
+          this.weaponRig.getMuzzleWorldState(this._muzzleScratch, this._weaponFwdWorld);
+          this._aimDirScratch.copy(this._aimPointScratch).sub(this._muzzleScratch);
+          if (this._aimDirScratch.lengthSq() < 0.04) {
+            this._aimDirScratch.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.25, -Math.cos(this.camOrbitYaw));
+          }
+          this._aimDirScratch.normalize();
+
+          if (inReload) {
+            // Gently keep barrel pointed forward/downrange during reload instead of letting raw wrist clip flip it!
+            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.56);
+          } else if (aimingOrFiring) {
+            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.96);
+          } else if (isPistol) {
+            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.8);
+          } else {
+            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.72);
+          }
+        } else if (!isPistol && armedPoseActive && !inReload) {
+          this.weaponRig.alignWeaponToBothHands(0.88);
         } else {
           this.weaponRig.alignWeaponToBothHands(0);
         }

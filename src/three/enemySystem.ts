@@ -1111,6 +1111,47 @@ export class EnemyManager {
       }
     };
 
+    const enforceSeparation = (e: EnemyInstance) => {
+      // 1) Hard enemy-vs-player minimum stopping radius (prevents Riot Shield & soldiers clipping into hero!)
+      const minPlayerSep = e.role === 'melee' ? 1.88 : 2.35;
+      const px = e.group.position.x - playerPos.x;
+      const pz = e.group.position.z - playerPos.z;
+      const pDist = Math.hypot(px, pz);
+      if (pDist < minPlayerSep) {
+        const pushX = pDist > 0.001 ? px / pDist : Math.sin(e.id * 1.7);
+        const pushZ = pDist > 0.001 ? pz / pDist : Math.cos(e.id * 1.7);
+        e.group.position.x = playerPos.x + pushX * minPlayerSep;
+        e.group.position.z = playerPos.z + pushZ * minPlayerSep;
+      }
+
+      // 2) Enemy-vs-enemy radial separation so squads never stack into one mesh
+      const minEnemySep = 1.25;
+      for (const other of this.enemies) {
+        if (!other.alive || other.id === e.id) continue;
+        const ox = e.group.position.x - other.group.position.x;
+        const oz = e.group.position.z - other.group.position.z;
+        const oDist = Math.hypot(ox, oz);
+        if (oDist > 0.001 && oDist < minEnemySep) {
+          const half = (minEnemySep - oDist) * 0.5;
+          const sx = ox / oDist;
+          const sz = oz / oDist;
+          e.group.position.x += sx * half;
+          e.group.position.z += sz * half;
+          other.group.position.x -= sx * half;
+          other.group.position.z -= sz * half;
+        }
+      }
+
+      pushOutOfColliders(e.group.position);
+      const maxR = Math.max(8, arenaRadius - 1.2);
+      const rSq = e.group.position.x * e.group.position.x + e.group.position.z * e.group.position.z;
+      if (rSq > maxR * maxR) {
+        const len = Math.sqrt(rSq);
+        e.group.position.x = (e.group.position.x / len) * maxR;
+        e.group.position.z = (e.group.position.z / len) * maxR;
+      }
+    };
+
     for (const e of this.enemies) {
       e.mixer.update(dt);
 
@@ -1124,8 +1165,14 @@ export class EnemyManager {
         continue;
       }
 
-      // Face floating health bar toward camera
+      // Face floating health bar toward camera and pulse gently right after taking damage
       e.healthBarGroup.lookAt(cameraPos);
+      const hbScale = e.hitFlashTimer > 0 ? 1.12 : 1.0;
+      e.healthBarGroup.scale.set(
+        THREE.MathUtils.damp(e.healthBarGroup.scale.x, hbScale, 16, dt),
+        THREE.MathUtils.damp(e.healthBarGroup.scale.y, hbScale, 16, dt),
+        1,
+      );
 
       // Flash feedback on damage (restores boss crimson rim when flash fades)
       if (e.hitFlashTimer > 0) {
@@ -1146,15 +1193,8 @@ export class EnemyManager {
       e.velX = THREE.MathUtils.damp(e.velX, 0, 9, dt);
       e.velZ = THREE.MathUtils.damp(e.velZ, 0, 9, dt);
 
-      // Keep enemies clear of buildings, tanks, trees & arena boundary
-      pushOutOfColliders(e.group.position);
-      const maxR = Math.max(8, arenaRadius - 1.2);
-      const rSq = e.group.position.x * e.group.position.x + e.group.position.z * e.group.position.z;
-      if (rSq > maxR * maxR) {
-        const len = Math.sqrt(rSq);
-        e.group.position.x = (e.group.position.x / len) * maxR;
-        e.group.position.z = (e.group.position.z / len) * maxR;
-      }
+      // Always keep clear of walls AND player/other enemies (even while staggered!)
+      enforceSeparation(e);
 
       if (e.state === 'hit') {
         e.staggerTimer -= dt;
@@ -1234,6 +1274,7 @@ export class EnemyManager {
             this.playClip(e, 'idle');
           }
         }
+        enforceSeparation(e);
         continue;
       }
 
@@ -1245,7 +1286,7 @@ export class EnemyManager {
 
       if (e.role === 'armed') {
         // Dynamic Close-Combat Switch: armed soldier throws punch/kick when player rushes in!
-        if (dist < 2.25 && e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
+        if (dist < 2.65 && e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
           activeAttackers += 1;
           e.state = 'melee_attack';
           e.inCover = false;
@@ -1253,6 +1294,7 @@ export class EnemyManager {
           this.playClip(e, e.meleeStep === 0 ? 'punch' : 'kick', 0.07);
           e.attackCooldown = 1.05;
           this.onEnemyMeleeHit?.(Math.max(8, e.spec.damage), e.group.position.clone());
+          enforceSeparation(e);
           continue;
         }
 
@@ -1265,6 +1307,7 @@ export class EnemyManager {
             e.state = 'aim';
             e.stateTimer = 0.5;
           }
+          enforceSeparation(e);
           continue;
         }
         e.modelRoot.position.y = THREE.MathUtils.damp(e.modelRoot.position.y, 0, 10, dt);
@@ -1273,6 +1316,7 @@ export class EnemyManager {
           e.state = 'reload';
           e.stateTimer = 1.45;
           this.playClip(e, 'reload', 0.12);
+          enforceSeparation(e);
           continue;
         }
 
@@ -1298,6 +1342,7 @@ export class EnemyManager {
             e.inCover = false;
             moveAlong(cx / cDist, cz / cDist, e.spec.moveSpeed * 1.15);
             this.playClip(e, 'run');
+            enforceSeparation(e);
             continue;
           }
           e.inCover = true;
@@ -1305,12 +1350,14 @@ export class EnemyManager {
           e.inCover = false;
         }
 
+        const safeStopDist = e.archetype === 'sniper' ? 7.5 : 5.2;
         if (!canSeePlayer && !e.inCover) {
           // Strafe sideways around obstacle until line-of-sight clears!
           const sideSign = e.id % 2 === 0 ? 1 : -1;
-          moveAlong(-nz * sideSign * 0.8 + nx * 0.35, nx * sideSign * 0.8 + nz * 0.35, e.spec.moveSpeed * 0.88);
+          const advanceBias = dist > safeStopDist ? 0.3 : -0.25;
+          moveAlong(-nz * sideSign * 0.8 + nx * advanceBias, nx * sideSign * 0.8 + nz * advanceBias, e.spec.moveSpeed * 0.88);
           this.playClip(e, 'strafe');
-        } else if (e.tactic === 'flank' && dist > 4.2 && dist < 16.5 && activeAttackers >= 1) {
+        } else if (e.tactic === 'flank' && dist > safeStopDist && dist < 16.5 && activeAttackers >= 1) {
           // Active flanking maneuver curving diagonally around player's cover!
           const sideSign = e.id % 2 === 0 ? 1 : -1;
           moveAlong(-nz * sideSign * 0.72 + nx * 0.45, nx * sideSign * 0.72 + nz * 0.45, e.spec.moveSpeed * 1.05);
@@ -1322,15 +1369,15 @@ export class EnemyManager {
             _shotTo.copy(_eyeTo).add(_spreadVec);
             this.onEnemyShoot?.(_eyeFrom.clone(), _shotTo.clone(), e.spec.damage, e.spec.isRobot);
           }
-        } else if (!e.inCover && dist > e.spec.preferredRange + 2.2) {
+        } else if (!e.inCover && dist > e.spec.preferredRange + 2.0) {
           // Advance toward shooting range
           e.state = 'chase';
           const spd = dist > e.spec.preferredRange + 6 ? e.spec.moveSpeed * 1.3 : e.spec.moveSpeed;
           moveAlong(nx, nz, spd);
           this.playClip(e, dist > e.spec.preferredRange + 6 ? 'run' : 'walk');
-        } else if (!e.inCover && dist < (e.archetype === 'sniper' ? 7.0 : 4.5)) {
-          // Backpedal slightly to maintain safe firing distance
-          moveAlong(-nx, -nz, e.spec.moveSpeed * 0.65);
+        } else if (!e.inCover && dist < safeStopDist) {
+          // Backpedal firmly to maintain safe firing distance
+          moveAlong(-nx, -nz, e.spec.moveSpeed * 0.82);
           this.playClip(e, 'strafe');
         } else {
           // Hold firing stance (or peek out from cover!) while obeying attack token limiter
@@ -1366,23 +1413,30 @@ export class EnemyManager {
           }
         }
       } else {
-        // --- Melee Enemy AI (Punches, Kicks, Block, Dodge, limited combos!) ---
+        // --- Melee Enemy AI (Riot Shield: strict Stopping Distance >= 2.15m!) ---
         if (e.state === 'block' || e.state === 'dodge') {
           e.stateTimer -= dt;
           if (e.state === 'dodge') {
-            moveAlong(-nz, nx, e.spec.moveSpeed * 1.45);
+            moveAlong(-nz, nx, e.spec.moveSpeed * 1.35);
           }
           if (e.stateTimer <= 0) {
             e.state = 'chase';
           }
+          enforceSeparation(e);
           continue;
         }
 
-        if (dist > e.spec.preferredRange + 0.5) {
+        const meleeStopDist = Math.max(2.15, e.spec.preferredRange);
+        const meleeTooCloseDist = 1.92;
+        if (dist > meleeStopDist + 0.35) {
           e.state = 'chase';
-          const spd = dist > 6.5 ? e.spec.moveSpeed * 1.32 : e.spec.moveSpeed;
+          const spd = dist > 6.5 ? e.spec.moveSpeed * 1.28 : e.spec.moveSpeed;
           moveAlong(nx, nz, spd);
           this.playClip(e, dist > 6.5 ? 'run' : 'walk');
+        } else if (dist < meleeTooCloseDist) {
+          // Step back smoothly out of player's personal space instead of sticking/clipping!
+          moveAlong(-nx, -nz, e.spec.moveSpeed * 0.72);
+          this.playClip(e, 'strafe');
         } else if (e.attackCooldown <= 0 && activeAttackers < MAX_ATTACKERS) {
           // Occasional tactical block or dodge instead of robotic spam
           if (e.comboUsed >= 2 && Math.random() < 0.45) {
@@ -1390,6 +1444,7 @@ export class EnemyManager {
             e.state = Math.random() < 0.55 ? 'block' : 'dodge';
             e.stateTimer = 0.55;
             this.playClip(e, e.state === 'block' ? 'block' : 'dodge', 0.08);
+            enforceSeparation(e);
             continue;
           }
           activeAttackers += 1;
@@ -1398,12 +1453,18 @@ export class EnemyManager {
           e.meleeStep = (e.meleeStep + 1 + Math.floor(Math.random() * 2)) % 2;
           const strikeClip: EnemyClipKey = e.meleeStep === 0 ? 'punch' : 'kick';
           this.playClip(e, strikeClip, 0.08);
-          e.attackCooldown = e.spec.fireInterval * (0.9 + Math.random() * 0.45);
+          e.attackCooldown = e.spec.fireInterval * (0.95 + Math.random() * 0.45);
           this.onEnemyMeleeHit?.(e.spec.damage, e.group.position.clone());
         } else {
+          // Gentle circling strafe while waiting for attack token
+          const sideSign = e.id % 2 === 0 ? 1 : -1;
+          moveAlong(-nz * sideSign * 0.35, nx * sideSign * 0.35, e.spec.moveSpeed * 0.38);
           this.playClip(e, 'idle');
         }
       }
+
+      // Final unconditional separation guard after every AI movement step
+      enforceSeparation(e);
     }
   }
 
