@@ -231,34 +231,34 @@ export function buildTacticalSupplementalClips(
   ]);
 
   // 3) Cover Peek Left & Right (anatomically safe subtle torso lean, zero root/pelvis flip!)
-  // Lean roll capped safely at ~9° (spine) + ~4.5° (spine1); knees gently flexed with feet grounded!
+  // Lean roll capped safely at ~9° (spine) + ~4.5° (spine1); gentle athletic drop keeps boots solidly on groundY!
   const pt = [0, 0.5, 1.0];
   const makePeek = (name: string, dirSign: number) =>
     new THREE.AnimationClip(
       name,
       1.0,
       compact([
-        hipYTrack(pt, [-12, -10.5, -12]),
+        hipYTrack(pt, [-5.0, -4.0, -5.0]),
         safeQuat(spine, pt, [
-          [0.08, 0.08 * dirSign, -0.15 * dirSign],
-          [0.09, 0.09 * dirSign, -0.16 * dirSign],
-          [0.08, 0.08 * dirSign, -0.15 * dirSign],
+          [0.07, 0.08 * dirSign, -0.14 * dirSign],
+          [0.08, 0.09 * dirSign, -0.15 * dirSign],
+          [0.07, 0.08 * dirSign, -0.14 * dirSign],
         ]),
         safeQuat(spine1, pt, [
-          [0.04, 0.06 * dirSign, -0.07 * dirSign],
-          [0.05, 0.07 * dirSign, -0.08 * dirSign],
-          [0.04, 0.06 * dirSign, -0.07 * dirSign],
+          [0.03, 0.06 * dirSign, -0.06 * dirSign],
+          [0.04, 0.07 * dirSign, -0.07 * dirSign],
+          [0.03, 0.06 * dirSign, -0.06 * dirSign],
         ]),
         safeQuat(neck, pt, [
-          [-0.08, -0.06 * dirSign, 0.1 * dirSign],
-          [-0.08, -0.07 * dirSign, 0.11 * dirSign],
-          [-0.08, -0.06 * dirSign, 0.1 * dirSign],
+          [-0.07, -0.06 * dirSign, 0.09 * dirSign],
+          [-0.07, -0.07 * dirSign, 0.1 * dirSign],
+          [-0.07, -0.06 * dirSign, 0.09 * dirSign],
         ]),
-        // Subtle crouched athletic stance (multiplied onto Mixamo rest legs -> NEVER flips upside-down!)
-        safeQuat(lUpLeg, pt, [[0.32, 0.04, 0.02], [0.3, 0.04, 0.02], [0.32, 0.04, 0.02]]),
-        safeQuat(rUpLeg, pt, [[0.28, -0.04, -0.02], [0.26, -0.04, -0.02], [0.28, -0.04, -0.02]]),
-        safeQuat(lLeg, pt, [[-0.52, 0, 0], [-0.48, 0, 0], [-0.52, 0, 0]]),
-        safeQuat(rLeg, pt, [[-0.46, 0, 0], [-0.44, 0, 0], [-0.46, 0, 0]]),
+        // Subtle crouched athletic stance (multiplied onto Mixamo rest legs -> NEVER flips or sinks!)
+        safeQuat(lUpLeg, pt, [[0.18, 0.03, 0.02], [0.16, 0.03, 0.02], [0.18, 0.03, 0.02]]),
+        safeQuat(rUpLeg, pt, [[0.16, -0.03, -0.02], [0.14, -0.03, -0.02], [0.16, -0.03, -0.02]]),
+        safeQuat(lLeg, pt, [[-0.28, 0, 0], [-0.25, 0, 0], [-0.28, 0, 0]]),
+        safeQuat(rLeg, pt, [[-0.24, 0, 0], [-0.22, 0, 0], [-0.24, 0, 0]]),
       ]),
     );
 

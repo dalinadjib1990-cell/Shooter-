@@ -416,11 +416,16 @@ export default function App() {
       {/* Play Mode: Ultra-Clean Fullscreen Game HUD (ZERO clutter, ZERO overlap with joystick!) */}
       {snapshot?.mode === 'play' && (
         <>
-          {/* Center Reticle */}
-          <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-10">
+          {/* Pitch-Synced Aim Reticle (matches camera aim raycast 1:1) */}
+          <div
+            className="fixed inset-0 flex items-center justify-center pointer-events-none z-10 will-change-transform"
+            style={{
+              transform: `translate3d(0, ${snapshot.playHud.crosshairOffsetY ?? 0}vh, 0)`,
+            }}
+          >
             <Crosshair
               className={`w-7 h-7 transition-transform duration-75 ${
-                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/70 scale-100'
+                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/80 scale-100'
               }`}
             />
           </div>

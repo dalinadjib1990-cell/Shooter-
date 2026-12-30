@@ -404,6 +404,8 @@ export interface PlayHudState {
   nearbyGateLabelAr?: string;
   nearbyGateSectorId?: string;
   aimAssistEnabled?: boolean;
+  /** Vertical screen offset in vh units synced with clamped camera aim pitch & raycast NDC Y */
+  crosshairOffsetY?: number;
 }
 
 export interface PoseReport {

@@ -17,6 +17,8 @@ export interface AttachedWeaponRig {
   alignActiveWeaponToward: (targetDirWorld: THREE.Vector3, weight: number) => void;
   /** Connects long-gun barrel strictly from RightHand grip -> LeftHand foregrip with optics UP! */
   alignWeaponToBothHands: (weight: number) => void;
+  /** Applies isolated visual recoil (pitch kick + rear kick) strictly onto weaponPivot POST-aim! */
+  applyWeaponRecoil: (pitchRad: number, kickBackM: number) => void;
   resetAimAlignment: () => void;
   /** Returns active weapon's world barrel tip and normalized world forward vector. */
   getMuzzleWorldState: (outPos: THREE.Vector3, outDir: THREE.Vector3) => void;
@@ -74,6 +76,8 @@ const _worldUp = new THREE.Vector3(0, 1, 0);
 const _rhWorldPos = new THREE.Vector3();
 const _lhWorldPos = new THREE.Vector3();
 const _twoHandDir = new THREE.Vector3();
+const _recoilQuat = new THREE.Quaternion();
+const _recoilEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
 /**
  * Exact two-handed Mixamo RightHand firearm basis derived straight from walk_rifle.json
@@ -336,7 +340,8 @@ export function attachDesertWarriorWeapons(
   //   Thumb1=(3.21, 6.16, 0.00), Index1=(0.00, 12.83, 0.11) => midpoint=(1.60, 9.50, 0.06) cm
   const firearmHandPivot = new THREE.Group();
   firearmHandPivot.name = 'DW_FirearmHandPivot';
-  firearmHandPivot.position.set(0.0155 * s, 0.098 * s, 0.009 * s);
+  const firearmBasePos = new THREE.Vector3(0.0155 * s, 0.098 * s, 0.009 * s);
+  firearmHandPivot.position.copy(firearmBasePos);
   firearmHandPivot.quaternion.copy(firearmBaseQuat);
   handContainer.add(firearmHandPivot);
 
@@ -653,7 +658,25 @@ export function attachDesertWarriorWeapons(
     firearmHandPivot.quaternion.slerp(_baseQuat, 0.52);
   };
 
+  const applyWeaponRecoil = (pitchRad: number, kickBackM: number): void => {
+    // Always restore clean palm anchor first so repeated shots NEVER drift position!
+    firearmHandPivot.position.copy(firearmBasePos);
+    if (Math.abs(pitchRad) < 0.0002 && Math.abs(kickBackM) < 0.0002) {
+      return;
+    }
+    // Canonical firearm forward is +Z, optics is +Y -> negative X rotation pitches muzzle cleanly UP!
+    const clampedPitch = THREE.MathUtils.clamp(pitchRad, 0, 0.14);
+    const clampedKick = THREE.MathUtils.clamp(kickBackM, 0, 0.08);
+    _recoilEuler.set(-clampedPitch, 0, 0, 'XYZ');
+    _recoilQuat.setFromEuler(_recoilEuler);
+    firearmHandPivot.quaternion.multiply(_recoilQuat);
+    // Subtle backward shoulder kick in palm-local space
+    firearmHandPivot.position.z -= clampedKick * s;
+    firearmHandPivot.position.y += clampedPitch * 0.035 * s;
+  };
+
   const resetAimAlignment = (): void => {
+    firearmHandPivot.position.copy(firearmBasePos);
     firearmHandPivot.quaternion.copy(firearmBaseQuat);
   };
 
@@ -700,6 +723,7 @@ export function attachDesertWarriorWeapons(
     rotateCustomWeapon,
     alignActiveWeaponToward,
     alignWeaponToBothHands,
+    applyWeaponRecoil,
     resetAimAlignment,
     getMuzzleWorldState,
     getActiveSupportHandWorldPos,
