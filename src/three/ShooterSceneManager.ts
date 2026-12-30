@@ -29,10 +29,10 @@ import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarr
 import {
   applyWeaponFingerGrip,
   UPPER_BODY_BONE_RE,
-  buildArmedRunClip,
   solveLeftHandIK,
   type ArmBonesForIK,
 } from './weaponGripAndIK';
+import { buildForwardArmedClip } from './armedPoses';
 import { ShooterAudio } from './audio';
 import {
   resetRigToRestPose,
@@ -235,6 +235,7 @@ export class ShooterSceneManager {
   private virtualAim = false;
   private virtualBlock = false;
   private virtualFireHold = false;
+  private aimHoldTimer = 0;
 
   // Combat combo, triple-kick chain, vaulting & hitbox tracking
   private comboStep = 0;
@@ -243,7 +244,6 @@ export class ShooterSceneManager {
   private elbowStep = 0;
   private breakdanceStep = 0;
   private deathStep = 0;
-  private shootAltToggle = false;
   private sharpTurnCooldown = 0;
   private wasGrounded = true;
   private nearObstacle = false;
@@ -803,7 +803,7 @@ export class ShooterSceneManager {
       this.clipRecords = [...fallbackRecords, ...libraryRecords];
 
       // Preload core animations so first combat, armed walking, firing, and drawing feel instantaneous
-      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'rifle_unequip', 'jump'];
+      const coreIds = ['jab_cross', 'capoeira_kick', 'walk_fwd_left', 'walk_rifle', 'rifle_fire', 'rifle_equip', 'rifle_unequip', 'jump', 'crouch_idle', 'walk_crouch_right'];
       await Promise.all(
         coreIds.map(async (id) => {
           const rec = this.clipRecords.find((r) => r.item.id === id);
@@ -813,29 +813,40 @@ export class ShooterSceneManager {
         }),
       );
 
-      // Build seamless `armed_run` clip (proc_sprint legs + REAL Mixamo walk_rifle upper body!)
-      const sprintRec = this.clipRecords.find((r) => r.item.id === 'proc_sprint');
-      const walkRifleRec = this.clipRecords.find((r) => r.item.id === 'walk_rifle');
-      if (sprintRec?.activeClip && walkRifleRec?.activeClip) {
-        const armedRunClip = buildArmedRunClip(sprintRec.activeClip, walkRifleRec.activeClip);
+      // Weapon poses: legs per movement + forward-aiming rifle_fire torso
+      const clipOf = (id: string) => this.clipRecords.find((r) => r.item.id === id)?.activeClip;
+      const aimUpper = clipOf('rifle_fire');
+      const LOW_READY = 0.38;
+      const poses: Array<[string, string, string, number]> = [
+        ['armed_stand_ready', 'وقوف استعداد بالسلاح', 'rifle_fire', LOW_READY],
+        ['armed_walk_ready', 'مشي بالسلاح', 'walk_rifle', LOW_READY],
+        ['armed_run', 'جري تكتيكي بالسلاح', 'proc_sprint', LOW_READY],
+        ['armed_crouch_ready', 'انحناء بالسلاح', 'crouch_idle', LOW_READY],
+        ['armed_crouch_walk', 'تسلل بالسلاح', 'walk_crouch_right', LOW_READY],
+        ['armed_stand_aim', 'تصويب ثابت', 'rifle_fire', 0],
+        ['armed_walk_aim', 'تصويب أثناء المشي', 'walk_rifle', 0],
+      ];
+      for (const [id, name, lowerId, armDrop] of poses) {
+        const lower = clipOf(lowerId);
+        if (!lower || !aimUpper) continue;
+        const clip = buildForwardArmedClip(loaded.model, id, lower, aimUpper, armDrop);
         this.clipRecords.push({
           item: {
-            id: 'armed_run',
-            name: 'جري تكتيكي بالسلاح',
-            slot: 'run',
+            id,
+            name,
+            slot: 'idle',
             source: 'builtin',
-            duration: Number(armedRunClip.duration.toFixed(2)),
+            duration: Number(clip.duration.toFixed(2)),
             category: 'weapon',
             weaponClass: 'firearm',
             combatOk: true,
             loaded: true,
-            note: 'يمزج حركة أرجل الجري مع الجزء العلوي الحقيقي لحركة walk_rifle',
             matchedBones: loaded.rig.allBoneNames.length,
-            totalTracks: armedRunClip.tracks.length,
+            totalTracks: clip.tracks.length,
           },
-          rawSourceClip: armedRunClip,
+          rawSourceClip: clip,
           sourceRig: loaded.rig,
-          activeClip: armedRunClip,
+          activeClip: clip,
         });
       }
 
@@ -852,6 +863,8 @@ export class ShooterSceneManager {
         this.setCameraPreset('iso');
       }
 
+      // The sniper showcase freezes the mixer (isPlaying = false); this character must animate
+      this.isPlaying = true;
       this.loadingLabel = null;
       this.desertWarriorLoading = false;
       this.lastNotice = `تم تجهيز محارب الصحراء (34 عظمة Mixamo، ${manifest.length} حركة حقيقية) — جاري تجهيز باقي الحركات للانتقال الفوري.`;
@@ -1566,6 +1579,7 @@ export class ShooterSceneManager {
     this.transitionActive = false;
 
     if (mode === 'play') {
+      this.isPlaying = true;
       this.studioGroup.visible = false;
       this.arenaGroup.visible = true;
       this.controls.enabled = false;
@@ -2235,20 +2249,11 @@ export class ShooterSceneManager {
       this.magAmmoMap[this.weaponId] = curAmmo - 1;
       this.syncAmmoHud();
       this.shootCooldown = this.virtualAim ? spec.fireRate * 0.92 : spec.fireRate;
-      this.actionLockTimer = Math.max(0.18, Math.min(0.45, spec.fireRate * 1.4));
+      this.aimHoldTimer = 1.2;
       this.camShake = this.virtualAim ? spec.shake * 0.6 : spec.shake;
       this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
-      if (this.activePreset === 'desert_warrior') {
-        this.shootAltToggle = !this.shootAltToggle;
-        const shootClip =
-          this.weaponId === 'pistol' && this.virtualCrouch
-            ? 'pistol_kneel'
-            : this.virtualAim && this.shootAltToggle
-              ? 'gunplay'
-              : 'rifle_fire';
-        this.playClipById(shootClip, 0.05, true, this.weaponId === 'sniper' ? 0.95 : 1.4);
-      } else {
+      if (this.activePreset !== 'desert_warrior') {
         this.playSlotAction('shoot', 0.08, true);
       }
     } else {
@@ -2369,9 +2374,6 @@ export class ShooterSceneManager {
     this.playHud.stateName = 'weapon_reload';
     this.playHud.activeAction = `تلقيم: ${spec.shortAr}`;
     this.audio.playReload(this.weaponId, this.reloadDurationTotal);
-    if (this.activePreset === 'desert_warrior') {
-      this.playClipById('proc_reload', 0.1, true, 1.25 / this.reloadDurationTotal);
-    }
     this.emitState();
   }
 
@@ -2423,7 +2425,13 @@ export class ShooterSceneManager {
     return out.set(0, 1.3, 0.6);
   }
 
+  private isAimingWeapon(): boolean {
+    return this.weaponClass === 'firearm' && (this.virtualAim || this.virtualFireHold || this.aimHoldTimer > 0);
+  }
+
   private updatePlayMode(dt: number): void {
+    if (this.aimHoldTimer > 0) this.aimHoldTimer -= dt;
+
     if (this.swapActionTimer > 0) {
       this.swapActionTimer -= dt;
       if (this.swapActionTimer <= 0 || this.isDeadState) this.stopSwapAnimation(0.2);
@@ -2565,7 +2573,9 @@ export class ShooterSceneManager {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 11, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 11, dt);
 
-      const targetYaw = Math.atan2(_moveDir.x, _moveDir.z);
+      const targetYaw = this.isAimingWeapon()
+        ? this.camOrbitYaw + Math.PI
+        : Math.atan2(_moveDir.x, _moveDir.z);
       let diff = targetYaw - this.playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -2580,6 +2590,7 @@ export class ShooterSceneManager {
         this.actionLockTimer <= 0 &&
         this.sharpTurnCooldown <= 0 &&
         speedNow > 3.6 &&
+        !this.isAimingWeapon() &&
         Math.abs(diff) > 1.85
       ) {
         this.sharpTurnCooldown = 0.8;
@@ -2667,7 +2678,7 @@ export class ShooterSceneManager {
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.playHud.speedRatio = THREE.MathUtils.clamp(horizSpeed / 8.2, 0, 1);
 
-    if (!this.isDeadState && !this.virtualBlock && this.actionLockTimer <= 0 && this.reloadTimer <= 0) {
+    if (!this.isDeadState && !this.virtualBlock && this.actionLockTimer <= 0 && (this.reloadTimer <= 0 || this.activePreset === 'desert_warrior')) {
       if (!this.playerGrounded) {
         if (this.activePreset === 'desert_warrior') this.playClipById('jump', 0.12, true, 1.0);
         else this.playSlotAction('jump', 0.12);
@@ -2679,7 +2690,12 @@ export class ShooterSceneManager {
         this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
       } else if (this.virtualCrouch) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
+          const moving = horizSpeed > 0.3;
+          const armed = this.weaponClass === 'firearm';
+          this.playClipById(
+            moving ? (armed ? 'armed_crouch_walk' : 'walk_crouch_right') : armed ? 'armed_crouch_ready' : 'crouch_idle',
+            0.18, false, 1.0,
+          );
         } else {
           this.playSlotAction('idle', 0.18);
         }
@@ -2687,7 +2703,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'crouch';
       } else if (horizSpeed > 5.4) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.16, false, 1.12);
+          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.16, false, 1.12);
         } else {
           this.playSlotAction('run', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -2698,7 +2714,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'sprint';
       } else if (horizSpeed > 0.45) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.weaponClass === 'firearm' ? 'walk_rifle' : 'walk_fwd_left', 0.18, false, 1.0);
+          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_walk_ready' : 'walk_fwd_left', 0.18, false, 1.0);
         } else {
           this.playSlotAction('walk', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -2709,11 +2725,8 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'walk';
       } else {
         if (this.activePreset === 'desert_warrior') {
-          if (this.virtualAim && this.weaponClass === 'firearm') {
-            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'rifle_fire', 0.14, false, 0.08);
-          } else if (this.weaponClass === 'firearm') {
-            // Stay in the REAL Mixamo rifle-holding animation (gentle breathing hold at 0.05x!)
-            this.playClipById('walk_rifle', 0.18, false, 0.05);
+          if (this.weaponClass === 'firearm') {
+            this.playClipById(this.isAimingWeapon() ? 'armed_stand_aim' : 'armed_stand_ready', 0.18, false, 0.35);
           } else {
             this.playClipById('proc_idle', 0.18, false, 1.0);
           }
@@ -2804,13 +2817,12 @@ export class ShooterSceneManager {
 
       // Smooth IK/grip weights so transitions between idle, walk, run, aim, reload, and unarmed never pop!
       const targetRightGrip = isArmed && !inSwap ? 1.0 : 0.0;
-      const reloadReleasesLeftHand = inReload && reloadProg > 0.1 && reloadProg < 0.82;
       const armedPoseActive =
         isArmed &&
         !inSwap &&
         this.swapActionTimer <= 0 &&
-        !reloadReleasesLeftHand &&
-        (this.activeClipId === 'walk_rifle' ||
+        (this.activeClipId?.startsWith('armed_') ||
+          this.activeClipId === 'walk_rifle' ||
           this.activeClipId === 'armed_run' ||
           this.activeClipId === 'rifle_fire' ||
           this.activeClipId === 'gunplay' ||
@@ -2825,28 +2837,19 @@ export class ShooterSceneManager {
       this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
 
       // Step 1: Orient weapon socket cleanly (aimed downrange on Aim/Fire/Pistol, or natural two-hand carry on Walk/Run)
-      if (isArmed && !inReload && !inSwap && this.swapActionTimer <= 0) {
-        const aimingOrFiring =
-          this.mode === 'play' &&
-          (this.virtualAim ||
-            this.virtualFireHold ||
-            this.shootCooldown > 0 ||
-            this.playHud.stateName === 'weapon_fire' ||
-            this.playHud.stateName === 'gunplay');
-        if (aimingOrFiring) {
-          _forward
-            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-            .normalize();
-          this.weaponRig.alignActiveWeaponToward(_forward, 0.96);
-        } else if (!isPistol && armedPoseActive) {
-          this.weaponRig.alignWeaponToBothHands(0.92);
-        } else if (isPistol && this.mode === 'play') {
-          _forward
-            .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.12, -Math.cos(this.camOrbitYaw))
-            .normalize();
-          this.weaponRig.alignActiveWeaponToward(_forward, 0.78);
+      if (isArmed && !inSwap && this.swapActionTimer <= 0) {
+        if (this.mode === 'play') {
+          if (this.isAimingWeapon() && !inReload) {
+            _forward
+              .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
+              .normalize();
+          } else {
+            // Low ready: barrel ahead of the body, tipped down
+            _forward.set(Math.sin(this.playerYaw), -0.4, Math.cos(this.playerYaw)).normalize();
+          }
+          this.weaponRig.alignActiveWeaponToward(_forward, 1);
         } else {
-          this.weaponRig.alignWeaponToBothHands(0);
+          this.weaponRig.alignWeaponToBothHands(armedPoseActive && !isPistol ? 0.92 : 0);
         }
       }
 
@@ -2857,6 +2860,12 @@ export class ShooterSceneManager {
         this.weaponRig.getActiveSupportHandWorldPos(this._supportAnchorPos)
       ) {
         this.weaponRig.getMuzzleWorldState(this._muzzleScratch, this._weaponFwdWorld);
+        if (inReload) {
+          // Left hand drops to the magazine and comes back
+          const reach = Math.sin(Math.PI * reloadProg);
+          this._supportAnchorPos.addScaledVector(this._weaponFwdWorld, -0.17 * reach);
+          this._supportAnchorPos.y -= 0.13 * reach;
+        }
         if (this.charWrapper) {
           this.charWrapper.getWorldDirection(this._charFwdWorld).normalize();
         } else {

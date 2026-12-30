@@ -63,7 +63,6 @@ const NORMALIZE_CONFIG: Record<Exclude<WeaponId, 'unarmed'>, WeaponNormalizeCfg>
 const _baseQuat = new THREE.Quaternion();
 const _parentWorldQuat = new THREE.Quaternion();
 const _desiredWorldQuat = new THREE.Quaternion();
-const _baseWorldQuat = new THREE.Quaternion();
 const _desiredLocalQuat = new THREE.Quaternion();
 const _mat = new THREE.Matrix4();
 const _xAxis = new THREE.Vector3();
@@ -608,13 +607,9 @@ export function attachDesertWarriorWeapons(
     // Convert desired world rotation into RightHand local space
     _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
 
-    // Safety clamp so gun never snaps unnaturally through the wrist (max 68 deg from natural grip)
-    _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
-    const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
-    const clampedWeight = angleDiff > 1.2 ? w * (1.2 / angleDiff) : w;
-
-    _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
-    firearmHandPivot.quaternion.slerp(_baseQuat, 0.42);
+    // The barrel goes exactly where asked; the arm poses are already built to face forward
+    _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, w);
+    firearmHandPivot.quaternion.copy(_baseQuat);
   };
 
   const alignWeaponToBothHands = (weight: number): void => {
