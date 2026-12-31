@@ -619,14 +619,18 @@ export function attachDesertWarriorWeapons(
     // Convert desired world rotation into RightHand local space
     _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
 
-    // When lockedAim is active (aiming/firing/peeking), allow full correction so wrist recoil NEVER pulls barrel off target
+    // When lockedAim is active (aiming/firing/peeking), directly lock barrel onto crosshair ray with ZERO lag or wobble
     _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
     const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
-    const maxAngle = lockedAim ? 1.28 : 0.72;
+    const maxAngle = lockedAim ? 1.55 : 0.78;
     const clampedWeight = angleDiff > maxAngle ? w * (maxAngle / angleDiff) : w;
 
     _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
-    firearmHandPivot.quaternion.slerp(_baseQuat, lockedAim ? 0.86 : 0.45);
+    if (lockedAim) {
+      firearmHandPivot.quaternion.copy(_baseQuat);
+    } else {
+      firearmHandPivot.quaternion.slerp(_baseQuat, 0.55);
+    }
   };
 
   const alignWeaponToBothHands = (weight: number): void => {

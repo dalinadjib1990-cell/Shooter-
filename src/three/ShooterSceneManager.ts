@@ -169,6 +169,9 @@ export class ShooterSceneManager {
   private activeCover: CoverNode | null = null;
   private coverSlideOffset = 0;
   private coverDashTarget: CoverNode | null = null;
+  private readonly coverDashStart = new THREE.Vector3();
+  private coverDashProgress = 0;
+  private coverDashDuration = 0.48;
   private autoCoverCooldown = 0;
   private aimAssistEnabled = (() => {
     try {
@@ -2605,14 +2608,28 @@ export class ShooterSceneManager {
       _forward.set(-Math.sin(this.camOrbitYaw), 0, -Math.cos(this.camOrbitYaw)).normalize();
       const next = findNextCoverNode(this.coverNodes, this.activeCover, _forward, 10.5);
       if (next) {
+        this.coverDashStart.copy(this.playerPos);
+        const dashDist = Math.hypot(next.position.x - this.playerPos.x, next.position.z - this.playerPos.z);
+        this.coverDashDuration = THREE.MathUtils.clamp(dashDist / 9.2, 0.38, 0.68);
+        this.coverDashProgress = 0;
         this.coverDashTarget = next;
         this.activeCover = null;
         this.coverSlideOffset = 0;
         this.playHud.inCover = false;
         this.playHud.coverPeeking = false;
         this.playHud.isPeeking = false;
-        this.playHud.activeAction = 'انتقال سريع للغطاء';
-        this.playClipById(this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.08, false, 1.35);
+        this.playHud.activeAction = 'قفزة تكتيكية للغطاء';
+        this.vfx.spawnKickDust(this.playerPos, 1.0, 0xe8dcc8, 0.24);
+        this.audio.playSwingWhoosh(0.5);
+        // Smooth tactical side-jump / dodge roll between barriers (falls back to jump if dodging not loaded yet)
+        const dashClip = this.hasLoadedClip('dodging')
+          ? 'dodging'
+          : this.hasLoadedClip('jump')
+            ? 'jump'
+            : this.weaponClass === 'firearm'
+              ? 'armed_run'
+              : 'proc_sprint';
+        this.playClipById(dashClip, 0.08, false, dashClip === 'dodging' ? 1.45 : 1.25);
       } else {
         this.exitCover();
       }
@@ -3457,25 +3474,8 @@ export class ShooterSceneManager {
       }
     }
 
-    // 4) Soft-lock assist magnet only when Aim Assist toggle is ON and target is unobstructed
+    // Single-reticle honesty: bullets & red highlight strictly match what the center crosshair actually aims at!
     this.lastAimOnTarget = foundHit;
-    if (!foundHit && this.aimAssistEnabled && this.hasLockedTargetPos && this.lockedTargetId) {
-      this._assistEye.set(this.playerPos.x, this.playerPos.y + 1.48, this.playerPos.z);
-      if (hasLineOfSight(this._assistEye, this._assistShotPos, colliders, 0.9, this.activeCover?.collider)) {
-        out.copy(this._assistShotPos);
-        // Mark reticle red when locked enemy is right inside center aim tolerance
-        this._assistProj.copy(this._assistShotPos).project(this.camera);
-        if (
-          this._assistProj.z >= -1 &&
-          this._assistProj.z <= 1 &&
-          Math.hypot(this._assistProj.x - this._screenCenter.x, this._assistProj.y - this._screenCenter.y) < 0.085
-        ) {
-          this.lastAimOnTarget = true;
-        }
-        return out;
-      }
-    }
-
     if (!foundHit) {
       out.copy(camOrigin).addScaledVector(camDir, bestDist);
       out.y = Math.max(0.25, out.y);
@@ -3504,7 +3504,8 @@ export class ShooterSceneManager {
 
     const colliders = this.getActiveColliders();
     const maxRange = this.weaponId === 'sniper' ? 62 : 40;
-    const maxConeNdc = this.virtualAim ? 0.34 : 0.24;
+    // Tight subtle helper cone (no wide auto-lock across the screen!)
+    const maxConeNdc = this.virtualAim ? 0.14 : 0.1;
     this._assistEye.set(
       this.playerPos.x,
       this.playerPos.y + (this.activeCover && !(this.virtualAim || this.virtualFireHold) ? 1.18 : 1.56),
@@ -4346,11 +4347,10 @@ export class ShooterSceneManager {
       }
       // Keep actionLockTimer crisp so rapid fire never traps the hero between clips
       this.actionLockTimer = Math.max(0.06, Math.min(0.11, spec.fireRate * 0.55));
-      // Tight, crisp isolated visual weaponPivot recoil & camera shake (NEVER pulls barrel off target!)
-      const aimDamp = this.virtualAim ? 0.45 : 0.72;
-      this.weaponRecoilPitch = Math.min(0.024, this.weaponRecoilPitch + (0.011 + spec.shake * 0.06) * aimDamp);
-      this.weaponRecoilBack = Math.min(0.022, this.weaponRecoilBack + (0.008 + spec.shake * 0.04) * aimDamp);
-      this.camShake = Math.min(0.024, Math.max(this.camShake, spec.shake * 0.14 * aimDamp));
+      // Rock-steady isolated micro-recoil (zero camera shake in ADS, minimal crisp feedback!)
+      this.weaponRecoilPitch = Math.min(0.008, this.weaponRecoilPitch + (this.virtualAim ? 0.003 : 0.005));
+      this.weaponRecoilBack = Math.min(0.012, this.weaponRecoilBack + (this.virtualAim ? 0.005 : 0.008));
+      this.camShake = this.virtualAim ? 0 : Math.min(0.008, Math.max(this.camShake, spec.shake * 0.04));
       this.playHud.activeAction = this.virtualAim ? `تصويب: ${spec.shortAr}` : `إطلاق: ${spec.shortAr}`;
       this.playHud.stateName = 'weapon_fire';
       const isEdgePeekNow = Boolean(this.activeCover && (this.stablePeekSide === 'left' || this.stablePeekSide === 'right'));
@@ -4362,7 +4362,7 @@ export class ShooterSceneManager {
         this.heroFsm.request('hip_fire', true);
       }
       if (this.activePreset === 'desert_warrior') {
-        // Hold steady aim pose while firing from cover or ADS — never restart rifle_fire mid-burst (prevents right-twist jump!)
+        // Hold rock-steady two-handed stance across ALL gunfire (prevents Mixamo recoil twist & wobble!)
         if (isEdgePeekNow) {
           this.playClipById(
             this.stablePeekSide === 'left' ? 'proc_cover_peek_l' : 'proc_cover_peek_r',
@@ -4370,21 +4370,12 @@ export class ShooterSceneManager {
             false,
             1.0,
           );
-        } else if (this.virtualAim || this.activeCover) {
+        } else {
           const stableClip =
             this.weaponId === 'pistol' && this.virtualCrouch && !this.activeCover
               ? 'pistol_kneel'
               : 'proc_armed_idle';
           this.playClipById(stableClip, 0.09, false, 1.0);
-        } else {
-          // Open hip-fire: loop smoothly without violently restarting frame 0 every bullet
-          const shootClip =
-            this.weaponId === 'pistol' && this.virtualCrouch
-              ? 'pistol_kneel'
-              : 'rifle_fire';
-          if (this.activeClipId !== shootClip) {
-            this.playClipById(shootClip, 0.1, false, this.weaponId === 'sniper' ? 0.9 : 1.05);
-          }
         }
       } else {
         this.playSlotAction('shoot', 0.08, true);
@@ -4423,8 +4414,10 @@ export class ShooterSceneManager {
       let sDiff = targetShotYaw - this.playerYaw;
       while (sDiff > Math.PI) sDiff -= Math.PI * 2;
       while (sDiff < -Math.PI) sDiff += Math.PI * 2;
-      // Gentle yaw tracking without snapping/jerking body sideways mid-burst
-      this.playerYaw += THREE.MathUtils.clamp(sDiff, -0.16, 0.16);
+      // Keep hero yaw locked smoothly onto camera during aimed/cover fire (zero snap jerk!)
+      if (!this.virtualAim && !this.activeCover) {
+        this.playerYaw += THREE.MathUtils.clamp(sDiff, -0.14, 0.14);
+      }
       // Alert stealthy enemies when gunfire erupts (pistols have smaller audible radius!)
       this.enemyManager.alertNearby(this.playerPos, this.weaponId === 'pistol' ? 12 : 24);
     } else if (this.charWrapper) {
@@ -5062,25 +5055,37 @@ export class ShooterSceneManager {
     // --- Intelligent Cover-to-Cover Dash & In-Cover Lateral Slide ---
     if (this.coverDashTarget && !this.isDeadState) {
       const target = this.coverDashTarget.position;
-      const dx = target.x - this.playerPos.x;
-      const dz = target.z - this.playerPos.z;
-      const d = Math.hypot(dx, dz);
-      if (d <= 0.38) {
-        this.playerPos.x = target.x;
-        this.playerPos.z = target.z;
+      this.coverDashProgress = Math.min(1, this.coverDashProgress + dt / Math.max(0.18, this.coverDashDuration));
+      const t = this.coverDashProgress;
+      // Smooth ease-in-out curve + low parabolic tactical jump/roll arc
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const dx = target.x - this.coverDashStart.x;
+      const dz = target.z - this.coverDashStart.z;
+      const baseGroundY = this.getGroundHeightAt(
+        THREE.MathUtils.lerp(this.coverDashStart.x, target.x, ease),
+        THREE.MathUtils.lerp(this.coverDashStart.z, target.z, ease),
+      );
+      const jumpArc = Math.sin(t * Math.PI) * 0.58;
+      this.playerPos.x = THREE.MathUtils.lerp(this.coverDashStart.x, target.x, ease);
+      this.playerPos.z = THREE.MathUtils.lerp(this.coverDashStart.z, target.z, ease);
+      this.playerPos.y = baseGroundY + jumpArc;
+      this.playerVel.x = 0;
+      this.playerVel.z = 0;
+      this.playerVel.y = 0;
+      this.playerYaw = Math.atan2(dx, dz);
+
+      if (t >= 1) {
+        this.playerPos.set(target.x, this.getGroundHeightAt(target.x, target.z), target.z);
         this.activeCover = this.coverDashTarget;
         this.coverDashTarget = null;
+        this.coverDashProgress = 0;
         this.coverSlideOffset = 0;
-        this.playerVel.x = 0;
-        this.playerVel.z = 0;
+        this.coverPeekBlend = 0;
+        this.playerGrounded = true;
+        this.vfx.spawnKickDust(this.playerPos, 1.15, 0xe8dcc8, 0.28);
         this.playHud.inCover = true;
         this.playHud.coverKind = this.activeCover.kind;
         this.playHud.activeAction = 'محتمي بالغطاء';
-      } else {
-        const dashSpd = 10.6;
-        this.playerVel.x = (dx / d) * dashSpd;
-        this.playerVel.z = (dz / d) * dashSpd;
-        this.playerYaw = Math.atan2(dx, dz);
       }
     } else if (this.activeCover && !this.isDeadState) {
       const isPeeking =
@@ -5604,14 +5609,13 @@ export class ShooterSceneManager {
     // Update Smart Target Assist (soft acquisition cone + wall-occlusion check, zero auto-fire)
     this.updateTargetAssist();
 
-    // Smooth Soft Lock / Aim Assist Camera Yaw & Pitch Tracking toward the locked enemy
-    // (only active when user enables Aim Assist, holds Aim/Fire, and is NOT manually dragging!)
+    // Subtle Aim-Assist camera nudge (ONLY inside tight 0.14 cone while holding ADS & not dragging — feels fair & manual!)
     if (
       this.aimAssistEnabled &&
       this.hasLockedTargetPos &&
       this.lockedTargetId &&
       this.weaponClass === 'firearm' &&
-      (this.virtualAim || this.virtualFireHold) &&
+      this.virtualAim &&
       !this.pointerDown
     ) {
       const toX = this._assistShotPos.x - this.playerPos.x;
@@ -5619,15 +5623,14 @@ export class ShooterSceneManager {
       const toZ = this._assistShotPos.z - this.playerPos.z;
       const flatDist = Math.hypot(toX, toZ);
       if (flatDist > 1.2) {
-        // Note: camera forward vector in world is (-sin(camOrbitYaw), 0, -cos(camOrbitYaw))
         const desiredYaw = Math.atan2(-toX, -toZ);
         let yawDiff = desiredYaw - this.camOrbitYaw;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-        this.camOrbitYaw += yawDiff * (1 - Math.exp(-5.8 * dt));
+        this.camOrbitYaw += yawDiff * (1 - Math.exp(-2.1 * dt));
 
         const desiredPitch = THREE.MathUtils.clamp(Math.atan2(-toY, flatDist) + 0.14, -0.06, 0.56);
-        this.camOrbitPitch = THREE.MathUtils.damp(this.camOrbitPitch, desiredPitch, 5.2, dt);
+        this.camOrbitPitch = THREE.MathUtils.damp(this.camOrbitPitch, desiredPitch, 1.8, dt);
       }
     }
 
@@ -5950,20 +5953,19 @@ export class ShooterSceneManager {
           this._aimDirScratch.normalize();
 
           if (inReload) {
-            // Gently keep barrel pointed forward/downrange during reload instead of letting raw wrist clip flip it!
             this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.56, false);
           } else if (aimingOrFiring) {
-            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.98, true);
+            this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 1.0, true);
           } else if (isPistol) {
             this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.85, false);
           } else {
             this.weaponRig.alignActiveWeaponToward(this._aimDirScratch, 0.78, false);
           }
 
-          // Step 2: Tight crisp weaponPivot recoil (pitch kick + rear kick) strictly POST-aim -> rock-steady barrel!
-          if (this.weaponRecoilPitch > 0.0004 || this.weaponRecoilBack > 0.0004) {
-            this.weaponRecoilPitch = THREE.MathUtils.damp(this.weaponRecoilPitch, 0, 20, dt);
-            this.weaponRecoilBack = THREE.MathUtils.damp(this.weaponRecoilBack, 0, 22, dt);
+          // Step 2: Ultra-tight crisp micro-recoil strictly POST-aim (zero bounce/drift off crosshair!)
+          if (this.weaponRecoilPitch > 0.0003 || this.weaponRecoilBack > 0.0003) {
+            this.weaponRecoilPitch = THREE.MathUtils.damp(this.weaponRecoilPitch, 0, 26, dt);
+            this.weaponRecoilBack = THREE.MathUtils.damp(this.weaponRecoilBack, 0, 28, dt);
             this.weaponRig.applyWeaponRecoil(this.weaponRecoilPitch, this.weaponRecoilBack);
           } else {
             this.weaponRecoilPitch = 0;

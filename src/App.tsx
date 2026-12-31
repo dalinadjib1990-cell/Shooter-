@@ -570,28 +570,7 @@ export default function App() {
               انتقال: {snapshot.playHud.nearbyGateLabelAr}
             </button>
           )}
-          {/* Smart Target Assist Red Indicator (visible only for unobstructed enemies inside aim cone) */}
-          {snapshot.playHud.lockedTarget && snapshot.playHud.health > 0 && snapshot.weaponClass === 'firearm' && (
-            <div
-              className="fixed z-20 pointer-events-none"
-              style={{
-                left: `${snapshot.playHud.lockedTarget.screenX}%`,
-                top: `${snapshot.playHud.lockedTarget.screenY}%`,
-                transform: 'translate(-50%, -50%)',
-              }}
-            >
-              <div className="relative w-7 h-7 flex items-center justify-center">
-                <span className="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-red-500" />
-                <span className="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-red-500" />
-                <span className="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-red-500" />
-                <span className="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-red-500" />
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.95)]" />
-              </div>
-              <div className="text-[9px] font-mono font-bold text-red-400 text-center leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                {snapshot.playHud.lockedTarget.dist}m
-              </div>
-            </div>
-          )}
+          {/* Single clean center crosshair handles target feedback (no duplicate auto-lock box!) */}
 
           {snapshot.playHud.inCover && (
             <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3 py-1 rounded-full bg-sky-500/85 text-[#0c0f14] text-[10px] font-extrabold shadow-lg">

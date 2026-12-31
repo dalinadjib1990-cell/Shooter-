@@ -178,27 +178,7 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     collide: true,
   },
 
-  // Orderly wooden crates, ammo cans & barrels tucked neatly beside cover flanks (clear spawn camera!)
-  {
-    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: -5.4,
-    z: -12.6,
-    rotY: 0.3,
-    targetHeight: 1.0,
-    maxFootprint: 1.2,
-    collide: true,
-    castShadow: true,
-  },
-  {
-    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: 5.4,
-    z: -12.6,
-    rotY: 1.6,
-    targetHeight: 1.0,
-    maxFootprint: 1.2,
-    collide: true,
-    castShadow: true,
-  },
+  // Orderly wooden crates & ammo cans tucked neatly beside cover flanks (giant sideways barrels removed!)
   {
     url: `${AC_BASE}/props/wooden-military-crate.glb`,
     x: -4.2,
@@ -395,24 +375,6 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     rotY: -0.1,
     targetHeight: 1.04,
     maxFootprint: 1.8,
-    collide: true,
-  },
-  {
-    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: 7.4,
-    z: 2.2,
-    rotY: 0.8,
-    targetHeight: 1.0,
-    maxFootprint: 1.2,
-    collide: true,
-  },
-  {
-    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: -7.1,
-    z: 10.2,
-    rotY: 1.2,
-    targetHeight: 1.0,
-    maxFootprint: 1.2,
     collide: true,
   },
 
@@ -1390,7 +1352,7 @@ export async function buildAbandonedCityLevel(
     coverHints: ABANDONED_CITY_COVER_HINTS,
     barrels: ABANDONED_CITY_BARRELS,
     enemies: ABANDONED_CITY_ENEMIES,
-    barrelPrototype: deps.glbCache.get(`${AC_BASE}/props/explosive-barrel-v1-lod0.glb`) ?? null,
+    barrelPrototype: null,
     loadReport: { loaded, failed },
     stats: {
       priorityModels,
