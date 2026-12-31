@@ -51,7 +51,7 @@ import {
 } from './coverSystem';
 import { MISSION_CATALOG, type MissionCoverHint, type MissionId } from './missionSystem';
 import { OPEN_WORLD_SECTORS, type SectorId } from './openWorldSystem';
-import type { ElevatedSurface } from './battlefieldLevel';
+import type { ElevatedSurface } from './abandonedCityLevel';
 import {
   TacticalAnimStateMachine,
   buildTacticalSupplementalClips,
@@ -157,7 +157,7 @@ export class ShooterSceneManager {
   private readonly customWorldGroup = new THREE.Group();
   private readonly missionCoverGroup = new THREE.Group();
   private readonly worldManager = new WorldManager();
-  private activeWorldId: WorldId = 'training_arena';
+  private activeWorldId: WorldId = 'abandoned_city';
   private worldColliders: THREE.Box3[] = [];
   private missionCoverColliders: THREE.Box3[] = [];
   private worldCoverHints: MissionCoverHint[] = [];
@@ -440,7 +440,7 @@ export class ShooterSceneManager {
     enemyLoading: false,
     gamepadConnected: false,
     gamepadName: '',
-    activeWorldId: 'training_arena',
+    activeWorldId: 'abandoned_city',
     worldLoading: false,
     lastHitHeadshot: false,
     aimAssistEnabled: true,
@@ -1992,8 +1992,8 @@ export class ShooterSceneManager {
 
     if (mode === 'play') {
       this.studioGroup.visible = false;
-      this.arenaGroup.visible = this.activeWorldId === 'training_arena';
-      this.customWorldGroup.visible = this.activeWorldId !== 'training_arena';
+      this.arenaGroup.visible = false;
+      this.customWorldGroup.visible = true;
       this.missionCoverGroup.visible = Boolean(this.activeMissionId || this.activeSectorId);
       this.sectorPropsGroup.visible = Boolean(this.activeSectorId || this.fuelBarrels.length > 0);
       this.applyWorldLightingMood(this.activeWorldId);
@@ -2084,7 +2084,7 @@ export class ShooterSceneManager {
         this.charWrapper.rotation.set(0, 0, 0);
       }
       this.contactShadow.position.set(0, 0.004, 0);
-      this.applyWorldLightingMood('training_arena');
+      this.applyWorldLightingMood('abandoned_city');
       this.audio.stopFightMusic();
       this.setCameraPreset('iso');
     }
@@ -2146,7 +2146,7 @@ export class ShooterSceneManager {
   }
 
   private getActiveColliders(): THREE.Box3[] {
-    const base = this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
+    const base = this.worldColliders;
     return this.missionCoverColliders.length > 0 ? [...base, ...this.missionCoverColliders] : base;
   }
 
@@ -2239,8 +2239,8 @@ export class ShooterSceneManager {
       this.applyWorldLightingMood(spec.worldId);
       this.refreshDustPoints();
 
-      this.arenaGroup.visible = spec.worldId === 'training_arena';
-      this.customWorldGroup.visible = spec.worldId !== 'training_arena';
+      this.arenaGroup.visible = false;
+      this.customWorldGroup.visible = true;
       this.missionCoverGroup.visible = true;
       this.sectorPropsGroup.visible = true;
       this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
@@ -2338,8 +2338,7 @@ export class ShooterSceneManager {
   }
 
   private rebuildCoverNodes(hints = this.activeMissionId ? MISSION_CATALOG[this.activeMissionId].missionCovers : this.worldCoverHints): void {
-    const base = this.activeWorldId === 'training_arena' ? this.barricades : this.worldColliders;
-    this.coverNodes = buildCoverNodes(base, hints);
+    this.coverNodes = buildCoverNodes(this.worldColliders, hints);
   }
 
   private syncBossHud(): void {
@@ -2464,8 +2463,8 @@ export class ShooterSceneManager {
       this.applyWorldLightingMood(spec.worldId);
       this.refreshDustPoints();
 
-      this.arenaGroup.visible = spec.worldId === 'training_arena';
-      this.customWorldGroup.visible = spec.worldId !== 'training_arena';
+      this.arenaGroup.visible = false;
+      this.customWorldGroup.visible = true;
       this.missionCoverGroup.visible = true;
 
       this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
@@ -2479,12 +2478,8 @@ export class ShooterSceneManager {
       this.playHud.sectorPrimaryObjAr = undefined;
       this.playHud.sectorSideObjAr = undefined;
       this.vfx.clearBulletHoles();
-      if (spec.worldId === 'abandoned_city' || spec.worldId === 'battlefield') {
-        // Real GLB vehicles, barriers & crates are already placed — register cover nodes WITHOUT duplicate grey boxes!
-        this.missionCoverColliders = [];
-      } else {
-        this.missionCoverColliders = buildMissionCoverMeshes(spec.missionCovers, this.missionCoverGroup);
-      }
+      // Real GLB vehicles, barriers & crates are already placed — register cover nodes WITHOUT duplicate grey boxes!
+      this.missionCoverColliders = [];
       this.rebuildCoverNodes(spec.missionCovers);
 
       if (worldRes.barrels && worldRes.barrels.length > 0) {
@@ -2648,41 +2643,23 @@ export class ShooterSceneManager {
     return this.activeWorldId;
   }
 
-  private applyWorldLightingMood(id: WorldId): void {
+  private applyWorldLightingMood(_id: WorldId): void {
     if (!this.hemiLight || !this.keyLight) return;
-    if (id === 'abandoned_city') {
-      // Crisp late-afternoon dusty sun — strong shadow contrast so concrete, rust & brick textures pop
-      this.renderer.toneMappingExposure = 1.04;
-      this.hemiLight.color.setHex(0xb4bfd0);
-      this.hemiLight.groundColor.setHex(0x3a2e22);
-      this.hemiLight.intensity = 0.86;
-      this.keyLight.color.setHex(0xffd494);
-      this.keyLight.intensity = 2.68;
-      this.keyLight.position.set(11.5, 14.5, -8.5);
-      const sd = this.isMobileDevice ? 14 : 24;
-      this.keyLight.shadow.camera.left = -sd;
-      this.keyLight.shadow.camera.right = sd;
-      this.keyLight.shadow.camera.top = sd;
-      this.keyLight.shadow.camera.bottom = -sd;
-      this.keyLight.shadow.camera.far = 55;
-      this.keyLight.shadow.camera.updateProjectionMatrix();
-    } else if (id === 'battlefield') {
-      // Warm Golden-Hour desert military sunlight
-      this.renderer.toneMappingExposure = 1.1;
-      this.hemiLight.color.setHex(0xf2d1a0);
-      this.hemiLight.groundColor.setHex(0x4d3a27);
-      this.hemiLight.intensity = 1.08;
-      this.keyLight.color.setHex(0xffdfa8);
-      this.keyLight.intensity = 2.65;
-    } else {
-      // Default studio & tactical worlds lighting
-      this.renderer.toneMappingExposure = 1.12;
-      this.hemiLight.color.setHex(0x9fb8d8);
-      this.hemiLight.groundColor.setHex(0x26211c);
-      this.hemiLight.intensity = 0.95;
-      this.keyLight.color.setHex(0xfff1dc);
-      this.keyLight.intensity = 2.35;
-    }
+    // Crisp late-afternoon dusty sun — strong shadow contrast so concrete, rust & brick textures pop
+    this.renderer.toneMappingExposure = 1.04;
+    this.hemiLight.color.setHex(0xb4bfd0);
+    this.hemiLight.groundColor.setHex(0x3a2e22);
+    this.hemiLight.intensity = 0.86;
+    this.keyLight.color.setHex(0xffd494);
+    this.keyLight.intensity = 2.68;
+    this.keyLight.position.set(11.5, 14.5, -8.5);
+    const sd = this.isMobileDevice ? 14 : 24;
+    this.keyLight.shadow.camera.left = -sd;
+    this.keyLight.shadow.camera.right = sd;
+    this.keyLight.shadow.camera.top = sd;
+    this.keyLight.shadow.camera.bottom = -sd;
+    this.keyLight.shadow.camera.far = 55;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
   }
 
   private refreshDustPoints(): void {
@@ -2719,7 +2696,7 @@ export class ShooterSceneManager {
    */
   private getGroundHeightWithRaycast(x: number, z: number, refY: number): number {
     let bestY = this.getGroundHeightAt(x, z);
-    const activeFloorGroup = this.activeWorldId === 'training_arena' ? this.arenaGroup : this.customWorldGroup;
+    const activeFloorGroup = this.customWorldGroup;
     this._groundRayOrigin.set(x, refY + 1.8, z);
     this._groundRaycaster.set(this._groundRayOrigin, this._downDir);
     this._groundRaycaster.near = 0.05;
@@ -2729,11 +2706,9 @@ export class ShooterSceneManager {
       const h = hits[i];
       const obj = h.object as THREE.Mesh;
       if (!obj.isMesh || !obj.visible) continue;
-      // Only raycast true walkable floor meshes — never rubble, vehicles, debris, curbs, or cover props
-      // (sidewalks & ramps are already resolved accurately by getGroundHeightAt via elevatedSurfaces).
+      // Only raycast true walkable floor meshes — never rubble, vehicles, debris, curbs, or cover props.
       const isMarkedFloor = obj.userData?.isGroundFloor === true;
-      if (this.activeWorldId !== 'training_arena' && !isMarkedFloor) continue;
-      if (!isMarkedFloor && h.face && h.face.normal.y < 0.85) continue;
+      if (!isMarkedFloor) continue;
       if (h.point.y <= refY + 0.35 && h.point.y >= refY - 1.2 && h.point.y > bestY) {
         bestY = h.point.y;
         break;
@@ -2862,8 +2837,8 @@ export class ShooterSceneManager {
       this.refreshDustPoints();
 
       if (this.mode === 'play') {
-        this.arenaGroup.visible = id === 'training_arena';
-        this.customWorldGroup.visible = id !== 'training_arena';
+        this.arenaGroup.visible = false;
+        this.customWorldGroup.visible = true;
         this.scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
         this.scene.background = new THREE.Color(spec.skyColor);
         this.applyWorldLightingMood(id);
@@ -2923,14 +2898,7 @@ export class ShooterSceneManager {
         this.lastError = `تحذير: فشل تحميل ${result.loadReport.failed.length} أصل في العالم`;
       }
 
-      this.sectorSurface =
-        id === 'urban_base' || id === 'abandoned_city'
-          ? 'asphalt'
-          : id === 'combat_forest'
-            ? 'grass'
-            : id === 'battlefield' || id === 'ruins_valley'
-              ? 'gravel'
-              : 'sand';
+      this.sectorSurface = 'asphalt';
 
       this.syncMissionHud();
       const spawnGroundY = this.getGroundHeightAt(spec.playerSpawn.x, spec.playerSpawn.z);
@@ -5323,21 +5291,26 @@ export class ShooterSceneManager {
     const nearestEnemyDist = this.findNearestAliveEnemy()?.group.position.distanceTo(this.playerPos) ?? 999;
     this.playHud.cqcPrompt = nearestEnemyDist <= 3.6;
 
-    // Detect nearby open-world sector travel gate
     if (this.activeSectorId && !this.isDeadState) {
       const sec = OPEN_WORLD_SECTORS[this.activeSectorId];
-      let bestGate: (typeof sec.gates)[number] | null = null;
-      let bestDist = 3.1;
-      for (const g of sec.gates) {
-        const d = Math.hypot(g.x - this.playerPos.x, g.z - this.playerPos.z);
-        if (d < bestDist) {
-          bestDist = d;
-          bestGate = g;
+      if (sec) {
+        let bestGate: (typeof sec.gates)[number] | null = null;
+        let bestDist = 3.1;
+        for (const g of sec.gates) {
+          const d = Math.hypot(g.x - this.playerPos.x, g.z - this.playerPos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            bestGate = g;
+          }
         }
+        this.nearbyGateSectorId = bestGate ? bestGate.targetSectorId : null;
+        this.playHud.nearbyGateSectorId = bestGate?.targetSectorId;
+        this.playHud.nearbyGateLabelAr = bestGate?.labelAr;
+      } else {
+        this.nearbyGateSectorId = null;
+        this.playHud.nearbyGateSectorId = undefined;
+        this.playHud.nearbyGateLabelAr = undefined;
       }
-      this.nearbyGateSectorId = bestGate ? bestGate.targetSectorId : null;
-      this.playHud.nearbyGateSectorId = bestGate?.targetSectorId;
-      this.playHud.nearbyGateLabelAr = bestGate?.labelAr;
     } else {
       this.nearbyGateSectorId = null;
       this.playHud.nearbyGateSectorId = undefined;
@@ -5347,7 +5320,7 @@ export class ShooterSceneManager {
 
     const groundY = this.getGroundHeightWithRaycast(this.playerPos.x, this.playerPos.z, this.playerPos.y);
     this.currentGroundY = groundY;
-    if (this.activeWorldId === 'battlefield' || this.activeWorldId === 'abandoned_city') {
+    if (this.activeWorldId === 'abandoned_city') {
       this.sectorSurface = Math.abs(this.playerPos.x) < 5.5 ? 'asphalt' : 'gravel';
     }
     const snapDownRamp =

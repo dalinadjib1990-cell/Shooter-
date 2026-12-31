@@ -1,9 +1,23 @@
 import * as THREE from 'three';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import type { ElevatedSurface } from './battlefieldLevel';
 import type { MissionCoverHint } from './missionSystem';
 import type { DestructibleBarrelDef, SectorEnemyDef } from './openWorldSystem';
+
+export interface ElevatedSurface {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY: number;
+  /** Optional smooth walkable ramp interpolated along Z axis */
+  ramp?: {
+    fromZ: number;
+    toZ: number;
+    fromY: number;
+    toY: number;
+  };
+}
 
 export interface AssetLoadFailure {
   url: string;
@@ -66,12 +80,12 @@ const AC_BASE = '/models/worlds/abandoned_city';
  *  - Far checkpoint:   military-checkpoint, dual watchtower-scrap towers, tank_wreck + battle-tank + armored-black-suv
  */
 const PRIORITY_PLACEMENTS: CityPlacement[] = [
-  // ==================== ZONE 1: FOREGROUND ENTRY STREET (Z = -20 .. -4) ====================
-  // Real damaged apartments framing BOTH sides immediately ahead (NO white default buildings!)
+  // ==================== ZONE 1: ORGANIZED ENTRY AVENUE (Z = -20 .. -4) ====================
+  // Real damaged apartments framing BOTH sides parallel to the avenue like a structured city block
   {
     url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`,
-    x: -14.4,
-    z: -11.4,
+    x: -14.8,
+    z: -11.5,
     rotY: Math.PI * 0.5,
     targetHeight: 13.8,
     collide: true,
@@ -82,8 +96,8 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
   },
   {
     url: `${AC_BASE}/buildings/mint-night-abandoned-apartment-building.glb`,
-    x: 14.2,
-    z: -1.4,
+    x: 14.8,
+    z: -1.5,
     rotY: -Math.PI * 0.5,
     targetHeight: 14.0,
     collide: true,
@@ -93,42 +107,46 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     interiorLight: { ox: -5.2, oy: 3.1, oz: 0.4, color: 0xffc17d, intensity: 6.5, distance: 15 },
   },
 
-  // HERO WRECKED TRUCKS RIGHT IN CAMERA FRAME 1!
+  // Wrecked trucks parked cleanly along curb lanes — wide 4.5m clear central sightline!
   {
     url: `${AC_BASE}/vehicles/armoured-scrap-truck-v1-lod0.glb`,
-    x: -3.7,
+    x: -4.1,
     z: -9.8,
-    rotY: 0.44,
-    targetHeight: 2.45,
+    rotY: 0.14,
+    targetHeight: 2.42,
+    maxFootprint: 6.2,
     collide: true,
     colliderShrink: 0.12,
   },
   {
     url: `${AC_BASE}/vehicles/burnt-truck-cab-v1-lod0.glb`,
-    x: 4.1,
-    z: -10.5,
-    rotY: -0.58,
+    x: 4.2,
+    z: -10.2,
+    rotY: -0.16,
     targetHeight: 2.28,
+    maxFootprint: 5.8,
     collide: true,
     colliderShrink: 0.12,
   },
 
-  // CORRUGATED RUSTY TIN BARRICADE FENCES — clearly visible on BOTH sides in Frame 1!
+  // Corrugated rusty tin barricade fences aligned straight along BOTH sidewalks (never jutting into road!)
   {
     url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
-    x: -5.9,
-    z: -13.2,
-    rotY: 1.48,
-    targetHeight: 2.18,
+    x: -6.2,
+    z: -14.8,
+    rotY: Math.PI * 0.5,
+    targetHeight: 2.1,
+    maxFootprint: 5.2,
     collide: true,
     castShadow: true,
   },
   {
     url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
-    x: 6.0,
-    z: -12.9,
-    rotY: -1.46,
-    targetHeight: 2.18,
+    x: 6.2,
+    z: -14.8,
+    rotY: -Math.PI * 0.5,
+    targetHeight: 2.1,
+    maxFootprint: 5.2,
     collide: true,
     castShadow: true,
   },
@@ -136,104 +154,116 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
     x: -10.6,
     z: -6.0,
-    rotY: 0.14,
-    targetHeight: 2.25,
+    rotY: 0.0,
+    targetHeight: 2.2,
+    maxFootprint: 5.4,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
     x: 8.6,
-    z: 1.2,
-    rotY: -1.52,
-    targetHeight: 2.2,
+    z: 1.6,
+    rotY: -Math.PI * 0.5,
+    targetHeight: 2.18,
+    maxFootprint: 5.2,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
     x: 11.2,
-    z: 14.5,
-    rotY: -0.1,
-    targetHeight: 2.25,
+    z: 14.8,
+    rotY: 0.0,
+    targetHeight: 2.2,
+    maxFootprint: 5.4,
     collide: true,
   },
 
-  // Real rusty explosive barrels, wooden military crates, ammo cans & dumpster RIGHT in foreground
+  // Orderly wooden crates, ammo cans & barrels tucked neatly beside cover flanks (clear spawn camera!)
   {
     url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: -4.9,
-    z: -12.2,
+    x: -5.4,
+    z: -12.6,
     rotY: 0.3,
-    targetHeight: 1.02,
+    targetHeight: 1.0,
+    maxFootprint: 1.2,
     collide: true,
     castShadow: true,
   },
   {
     url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
-    x: 5.0,
-    z: -12.0,
+    x: 5.4,
+    z: -12.6,
     rotY: 1.6,
-    targetHeight: 1.02,
+    targetHeight: 1.0,
+    maxFootprint: 1.2,
     collide: true,
     castShadow: true,
   },
   {
     url: `${AC_BASE}/props/wooden-military-crate.glb`,
-    x: -3.2,
-    z: -13.6,
-    rotY: 0.24,
-    targetHeight: 0.98,
+    x: -4.2,
+    z: -14.0,
+    rotY: 0.08,
+    targetHeight: 0.96,
+    maxFootprint: 1.8,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/wooden-military-crate.glb`,
-    x: 3.3,
-    z: -13.5,
-    rotY: -0.22,
+    x: 4.2,
+    z: -14.0,
+    rotY: -0.08,
     targetHeight: 0.96,
+    maxFootprint: 1.8,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/ammo-can.glb`,
-    x: -2.1,
-    z: -13.8,
-    rotY: 0.65,
-    targetHeight: 0.46,
+    x: -2.2,
+    z: -13.7,
+    rotY: 0.35,
+    targetHeight: 0.44,
+    maxFootprint: 0.8,
     collide: false,
     castShadow: false,
   },
   {
     url: `${AC_BASE}/props/ammo-can.glb`,
-    x: 2.3,
+    x: 2.2,
     z: -13.7,
-    rotY: -0.55,
-    targetHeight: 0.46,
+    rotY: -0.35,
+    targetHeight: 0.44,
+    maxFootprint: 0.8,
     collide: false,
     castShadow: false,
   },
   {
     url: `${AC_BASE}/props/dumpster-v1-lod0.glb`,
-    x: 7.9,
+    x: 8.2,
     z: -9.8,
-    rotY: -1.42,
+    rotY: -Math.PI * 0.5,
     targetHeight: 1.48,
+    maxFootprint: 2.8,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/double-traffic-mirror-post-v1-lod0.glb`,
-    x: 6.8,
-    z: -15.2,
-    rotY: -2.4,
-    targetHeight: 3.9,
+    x: 7.4,
+    z: -15.6,
+    rotY: -2.35,
+    targetHeight: 3.8,
+    maxFootprint: 1.6,
     collide: false,
   },
 
-  // Abandoned taxi in Zone 1/2 transition
+  // Abandoned taxi cleanly parked on East curb at Zone 1/2 transition
   {
     url: `${AC_BASE}/vehicles/city-taxi-v1-lod0.glb`,
-    x: 5.5,
-    z: -4.4,
-    rotY: -0.46,
+    x: 4.6,
+    z: -4.2,
+    rotY: -0.22,
     targetHeight: 1.56,
+    maxFootprint: 4.8,
     collide: true,
     colliderShrink: 0.12,
     weatherUntexturedPaint: 0x8f7a4b,
@@ -241,11 +271,11 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     lodProxyColor: 0x7d6b42,
   },
 
-  // ==================== ZONE 2: DERELICT AVENUE, BUS & SIDE ALLEYS (Z = -4 .. +13) ====================
+  // ==================== ZONE 2: MIDTOWN AVENUE & SIDE ALLEYS (Z = -4 .. +13) ====================
   {
     url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`,
-    x: -15.6,
-    z: 7.6,
+    x: -15.8,
+    z: 7.8,
     rotY: Math.PI * 0.5,
     targetHeight: 14.5,
     collide: true,
@@ -255,8 +285,8 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
   },
   {
     url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`,
-    x: 16.0,
-    z: 8.2,
+    x: 15.8,
+    z: 7.8,
     rotY: -Math.PI * 0.5,
     targetHeight: 14.2,
     collide: true,
@@ -264,63 +294,69 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     lodHideDist: 76,
     lodProxyColor: 0x554f47,
   },
-  // Rusted Derelict Railcar & Armored Security Van creating intense Cover Fire avenue!
+  // Derelict railcar aligned cleanly along the West industrial flank
   {
     url: `${AC_BASE}/vehicles/derelict-railcar-v1-lod0.glb`,
-    x: -10.8,
-    z: 3.4,
-    rotY: 0.12,
+    x: -11.2,
+    z: 3.6,
+    rotY: 0.0,
     targetHeight: 3.35,
+    maxFootprint: 9.5,
     collide: true,
     colliderShrink: 0.14,
   },
   {
     url: `${AC_BASE}/vehicles/armored-security-van.glb`,
-    x: -4.8,
-    z: 1.8,
-    rotY: 0.3,
+    x: -4.4,
+    z: 2.2,
+    rotY: 0.18,
     targetHeight: 2.15,
+    maxFootprint: 5.8,
     collide: true,
     colliderShrink: 0.12,
   },
   {
     url: `${AC_BASE}/vehicles/city-bus-v1-lod0.glb`,
     x: 3.9,
-    z: 4.8,
-    rotY: -0.78,
-    targetHeight: 2.88,
+    z: 5.2,
+    rotY: -0.45,
+    targetHeight: 2.86,
+    maxFootprint: 9.2,
     collide: true,
     colliderShrink: 0.14,
     weatherUntexturedPaint: 0x526b68,
   },
   {
     url: `${AC_BASE}/vehicles/delivery-van-v1-lod0.glb`,
-    x: -6.2,
+    x: -4.6,
     z: -1.8,
-    rotY: 0.24,
+    rotY: 0.12,
     targetHeight: 2.12,
+    maxFootprint: 5.2,
     collide: true,
     colliderShrink: 0.12,
-    weatherUntexturedPaint: 0x7b7568, // Weathered dusty grey-tan instead of shiny white!
+    weatherUntexturedPaint: 0x7b7568,
     lodHideDist: 62,
     lodProxyColor: 0x6b655a,
   },
   {
     url: `${AC_BASE}/vehicles/muscle-car-v1-lod1.glb`,
-    x: -3.8,
-    z: 10.0,
-    rotY: -0.62,
+    x: -4.0,
+    z: 9.8,
+    rotY: -0.25,
     targetHeight: 1.4,
+    maxFootprint: 4.8,
     collide: true,
     colliderShrink: 0.12,
     weatherUntexturedPaint: 0x693731,
   },
   {
     url: `${AC_BASE}/props/elevated-expressway-sound-barrier-v1-lod0.glb`,
-    x: -11.2,
+    x: -11.4,
     z: -1.6,
     rotY: Math.PI * 0.5,
-    targetHeight: 2.65,
+    targetHeight: 2.6,
+    maxFootprint: 6.0,
     collide: true,
     colliderShrink: 0.15,
   },
@@ -329,7 +365,8 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     x: 11.4,
     z: 10.2,
     rotY: -Math.PI * 0.5,
-    targetHeight: 2.65,
+    targetHeight: 2.6,
+    maxFootprint: 6.0,
     collide: true,
     colliderShrink: 0.15,
   },
@@ -337,24 +374,27 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     url: `${AC_BASE}/props/dumpster-v1-lod0.glb`,
     x: -11.6,
     z: 0.6,
-    rotY: 0.22,
+    rotY: 0.0,
     targetHeight: 1.42,
+    maxFootprint: 2.8,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/wooden-military-crate.glb`,
-    x: -6.6,
-    z: 6.4,
-    rotY: 0.18,
-    targetHeight: 1.04,
+    x: -6.8,
+    z: 6.6,
+    rotY: 0.08,
+    targetHeight: 1.02,
+    maxFootprint: 1.8,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/wooden-military-crate.glb`,
     x: 10.8,
     z: 9.8,
-    rotY: -0.35,
-    targetHeight: 1.06,
+    rotY: -0.1,
+    targetHeight: 1.04,
+    maxFootprint: 1.8,
     collide: true,
   },
   {
@@ -363,6 +403,7 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     z: 2.2,
     rotY: 0.8,
     targetHeight: 1.0,
+    maxFootprint: 1.2,
     collide: true,
   },
   {
@@ -371,10 +412,11 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     z: 10.2,
     rotY: 1.2,
     targetHeight: 1.0,
+    maxFootprint: 1.2,
     collide: true,
   },
 
-  // ==================== ZONE 3: CHECKPOINT, TANKS & DUAL WATCHTOWERS (Z = +13 .. +28) ====================
+  // ==================== ZONE 3: SYMMETRIC CHECKPOINT, TANKS & WATCHTOWERS (Z = +13 .. +28) ====================
   {
     url: `${AC_BASE}/buildings/military-checkpoint.glb`,
     x: 0.0,
@@ -385,138 +427,146 @@ const PRIORITY_PLACEMENTS: CityPlacement[] = [
     colliderShrink: 0.1,
     interiorLight: { ox: 0, oy: 3.1, oz: -2.4, color: 0xffa452, intensity: 8.5, distance: 16 },
   },
-  // Two iconic scrap watchtowers visible along skyline!
+  // Symmetric scrap watchtowers flanking checkpoint corners
   {
     url: `${AC_BASE}/buildings/watchtower-scrap-v1-lod0.glb`,
-    x: 9.8,
-    z: 18.2,
+    x: 10.6,
+    z: 22.2,
     rotY: -2.35,
-    targetHeight: 11.8,
+    targetHeight: 11.4,
     collide: true,
     colliderShrink: 0.2,
     interiorLight: { ox: -1.1, oy: 7.4, oz: -1.1, color: 0xffd28a, intensity: 7.5, distance: 18 },
   },
   {
     url: `${AC_BASE}/buildings/watchtower-scrap-v1-lod0.glb`,
-    x: -10.8,
-    z: 22.8,
-    rotY: 2.15,
-    targetHeight: 11.0,
+    x: -10.6,
+    z: 22.2,
+    rotY: 2.35,
+    targetHeight: 11.4,
     collide: true,
     colliderShrink: 0.2,
   },
-  // Heavy military tanks defending the checkpoint flanks (BOTH native GLB/JPEG!)
+  // Symmetric tank fortifications guarding the checkpoint avenue
   {
     url: '/models/worlds/ruins_valley/tank_wreck.glb',
-    x: -5.0,
+    x: -4.9,
     z: 16.2,
-    rotY: 0.68,
+    rotY: 0.42,
     targetHeight: 2.55,
+    maxFootprint: 6.4,
     collide: true,
     colliderShrink: 0.16,
   },
   {
     url: `${AC_BASE}/vehicles/battle-tank.glb`,
-    x: 5.2,
-    z: 16.0,
-    rotY: -2.45,
+    x: 5.0,
+    z: 16.2,
+    rotY: -2.72,
     targetHeight: 2.6,
+    maxFootprint: 6.6,
     collide: true,
     colliderShrink: 0.16,
   },
   {
     url: `${AC_BASE}/vehicles/armored-black-suv.glb`,
-    x: 2.4,
-    z: 11.4,
-    rotY: -0.35,
+    x: 3.4,
+    z: 11.6,
+    rotY: -0.22,
     targetHeight: 1.88,
+    maxFootprint: 5.0,
     collide: true,
     colliderShrink: 0.12,
   },
-  // Chain-link catch fences securing the checkpoint perimeter
+  // Straight chain-link catch fences closing both sides of the checkpoint perimeter
   {
     url: `${AC_BASE}/props/catch-fence-v1-lod0.glb`,
     x: -9.4,
     z: 19.6,
-    rotY: 0.05,
+    rotY: 0.0,
     targetHeight: 2.85,
+    maxFootprint: 5.2,
     collide: true,
   },
   {
     url: `${AC_BASE}/props/catch-fence-v1-lod0.glb`,
     x: -13.2,
     z: 19.6,
-    rotY: -0.04,
+    rotY: 0.0,
     targetHeight: 2.85,
+    maxFootprint: 5.2,
     collide: true,
   },
-  // Extra tire debris
-  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: -2.8, z: -7.2, rotY: 0.4, targetHeight: 0.62, collide: false, castShadow: false },
-  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: 2.1, z: 6.8, rotY: 1.7, targetHeight: 0.58, collide: false, castShadow: false },
+  {
+    url: `${AC_BASE}/props/catch-fence-v1-lod0.glb`,
+    x: 9.4,
+    z: 19.6,
+    rotY: 0.0,
+    targetHeight: 2.85,
+    maxFootprint: 5.2,
+    collide: true,
+  },
+  // Tire debris placed neatly by curbs (never center lane)
+  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: -3.9, z: -7.2, rotY: 0.4, targetHeight: 0.6, maxFootprint: 1.1, collide: false, castShadow: false },
+  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: 3.9, z: 7.4, rotY: 1.7, targetHeight: 0.58, maxFootprint: 1.1, collide: false, castShadow: false },
 ];
 
 /**
- * STAGE 2 — DEFERRED REAL DAMAGED SKYLINE, TREES, CLIFFS & MOUNTAINS
- * ZERO clean white Kenney modular towers or houses!
+ * STAGE 2 — DEFERRED REAL DAMAGED SKYLINE, TREES & DISTANT HORIZON MOUNTAINS
+ * Giant creeping-ivy and cattail-clump foliage were completely REMOVED so no oversized leaves
+ * ever obscure the street, cover, or camera!
  */
 const DEFERRED_PLACEMENTS: CityPlacement[] = [
-  // More real damaged apartment buildings framing the rear & far skyline!
-  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: 15.6, z: 17.5, rotY: -Math.PI * 0.52, targetHeight: 14.5, castShadow: false, lodHideDist: 82, lodProxyColor: 0x564c42 },
-  { url: `${AC_BASE}/buildings/mint-night-abandoned-apartment-building.glb`, x: -16.2, z: 16.5, rotY: Math.PI * 0.48, targetHeight: 14.2, castShadow: false, lodHideDist: 82, lodProxyColor: 0x4c544f },
-  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -14.2, z: 31.8, rotY: 0.16, targetHeight: 17.0, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4e4841 },
-  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 14.8, z: 32.5, rotY: -0.22, targetHeight: 16.5, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4a443d },
-  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: -1.5, z: 42.0, rotY: Math.PI, targetHeight: 18.5, castShadow: false, lodHideDist: 92, lodProxyColor: 0x4a433b },
-  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -15.5, z: -24.5, rotY: 0.3, targetHeight: 13.5, castShadow: false },
-  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 16.0, z: -23.5, rotY: -0.35, targetHeight: 13.0, castShadow: false },
+  // Organized ruined apartment blocks enclosing BOTH sides & far horizon symmetrically
+  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: 15.8, z: 17.5, rotY: -Math.PI * 0.5, targetHeight: 14.5, castShadow: false, lodHideDist: 82, lodProxyColor: 0x564c42 },
+  { url: `${AC_BASE}/buildings/mint-night-abandoned-apartment-building.glb`, x: -15.8, z: 17.5, rotY: Math.PI * 0.5, targetHeight: 14.2, castShadow: false, lodHideDist: 82, lodProxyColor: 0x4c544f },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -14.8, z: 32.0, rotY: 0.08, targetHeight: 17.0, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4e4841 },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 14.8, z: 32.0, rotY: -0.08, targetHeight: 16.5, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4a443d },
+  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: 0.0, z: 42.0, rotY: Math.PI, targetHeight: 18.0, castShadow: false, lodHideDist: 92, lodProxyColor: 0x4a433b },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -15.2, z: -24.5, rotY: 0.0, targetHeight: 13.5, castShadow: false },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 15.2, z: -24.5, rotY: 0.0, targetHeight: 13.0, castShadow: false },
 
-  // Subtle dry weed clumps strictly along sidewalk outer edges (removed giant 43m creeping-ivy carpet!)
-  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: -10.8, z: -11.4, rotY: 1.57, targetHeight: 0.42, maxFootprint: 3.4, castShadow: false },
-  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: 10.6, z: -1.2, rotY: -1.57, targetHeight: 0.42, maxFootprint: 3.4, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -9.2, z: -6.8, rotY: 0.4, targetHeight: 1.15, maxFootprint: 1.8, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: 9.2, z: 7.4, rotY: 1.8, targetHeight: 1.2, maxFootprint: 1.8, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -9.4, z: 15.8, rotY: 2.4, targetHeight: 1.1, maxFootprint: 1.8, castShadow: false },
+  // Weathered boulders placed neatly beside outer building corners (never near spawn!)
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -13.2, z: -0.8, rotY: 0.6, targetHeight: 1.45, maxFootprint: 2.8, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 13.0, z: 10.8, rotY: 2.1, targetHeight: 1.5, maxFootprint: 2.8, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -12.6, z: 23.6, rotY: 1.3, targetHeight: 1.65, maxFootprint: 3.0, collide: false },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 12.6, z: -15.8, rotY: 0.9, targetHeight: 1.25, maxFootprint: 2.4, collide: false },
 
-  // Weathered boulders along broken alley flanks (strictly outside spawn & camera corridor!)
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -13.0, z: -0.8, rotY: 0.6, targetHeight: 1.5, maxFootprint: 3.2, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 12.6, z: 10.8, rotY: 2.1, targetHeight: 1.55, maxFootprint: 3.2, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -11.4, z: 23.2, rotY: 1.3, targetHeight: 1.8, maxFootprint: 3.6, collide: false },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 11.2, z: -15.8, rotY: 0.9, targetHeight: 1.3, maxFootprint: 2.8, collide: false },
+  // Cleanly proportioned trees strictly BEHIND sidewalks & buildings (zero street/camera occlusion!)
+  { url: `${AC_BASE}/nature/old-oak-tree.glb`, x: -16.8, z: -5.8, rotY: 0.7, targetHeight: 6.8, maxFootprint: 6.0, castShadow: false, lodHideDist: 68, lodProxyColor: 0x3f3c2d },
+  { url: `${AC_BASE}/nature/italian-cypress-tree.glb`, x: 14.8, z: -7.8, rotY: 2.1, targetHeight: 8.2, maxFootprint: 3.6, castShadow: false, lodHideDist: 68, lodProxyColor: 0x31382a },
+  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -17.8, z: 23.0, rotY: 1.4, targetHeight: 7.4, maxFootprint: 5.8, castShadow: false, lodHideDist: 64, lodProxyColor: 0x4b3f33 },
+  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 17.8, z: 13.5, rotY: 0.5, targetHeight: 7.8, maxFootprint: 5.8, castShadow: false, lodHideDist: 68, lodProxyColor: 0x483c2f },
 
-  // Real imported trees + dead/twisted trees placed well BEHIND sidewalks (zero camera occlusion!)
-  { url: `${AC_BASE}/nature/old-oak-tree.glb`, x: -16.8, z: -5.8, rotY: 0.7, targetHeight: 7.2, maxFootprint: 7.0, castShadow: false, lodHideDist: 68, lodProxyColor: 0x3f3c2d },
-  { url: `${AC_BASE}/nature/italian-cypress-tree.glb`, x: 14.8, z: -7.8, rotY: 2.1, targetHeight: 8.6, maxFootprint: 4.0, castShadow: false, lodHideDist: 68, lodProxyColor: 0x31382a },
-  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -17.5, z: 22.8, rotY: 1.4, targetHeight: 7.6, maxFootprint: 6.5, castShadow: false, lodHideDist: 64, lodProxyColor: 0x4b3f33 },
-  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 17.8, z: 13.5, rotY: 0.5, targetHeight: 8.2, maxFootprint: 6.5, castShadow: false, lodHideDist: 68, lodProxyColor: 0x483c2f },
-
-  // Real cliff faces & distant mountain ridges/peaks framing ONLY the FAR horizon (never entering the street!)
-  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: -42.0, z: 54.0, rotY: 0.42, targetHeight: 18.0, maxFootprint: 34.0, castShadow: false },
-  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: 42.0, z: 56.0, rotY: -0.46, targetHeight: 19.0, maxFootprint: 34.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: -48.0, z: 78.0, rotY: 0.28, targetHeight: 22.0, maxFootprint: 58.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: 4.0, z: 86.0, rotY: -0.45, targetHeight: 30.0, maxFootprint: 64.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 52.0, z: 76.0, rotY: -0.58, targetHeight: 22.0, maxFootprint: 58.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: -64.0, z: 22.0, rotY: 1.4, targetHeight: 22.0, maxFootprint: 48.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 66.0, z: 18.0, rotY: -1.52, targetHeight: 20.0, maxFootprint: 48.0, castShadow: false },
+  // Distant cliffs & mountains framing ONLY the far desert horizon
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: -44.0, z: 58.0, rotY: 0.42, targetHeight: 18.0, maxFootprint: 32.0, castShadow: false },
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: 44.0, z: 58.0, rotY: -0.42, targetHeight: 18.0, maxFootprint: 32.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: -48.0, z: 80.0, rotY: 0.28, targetHeight: 22.0, maxFootprint: 54.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: 0.0, z: 88.0, rotY: -0.45, targetHeight: 28.0, maxFootprint: 58.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 48.0, z: 80.0, rotY: -0.28, targetHeight: 22.0, maxFootprint: 54.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: -66.0, z: 22.0, rotY: 1.4, targetHeight: 20.0, maxFootprint: 44.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 66.0, z: 22.0, rotY: -1.4, targetHeight: 20.0, maxFootprint: 44.0, castShadow: false },
 ];
 
 export const ABANDONED_CITY_COVER_HINTS: MissionCoverHint[] = [
-  // Zone 1 Foreground rusty barricade plates, crates & wrecked trucks
-  { x: -2.6, z: -14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: 2.6, z: -14.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: -3.7, z: -11.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.22, kind: 'vehicle' },
-  { x: 4.1, z: -11.6, normalX: 0, normalZ: -1, width: 3.1, height: 1.2, kind: 'vehicle' },
-  // Zone 2 Avenue Advance & Side Alleys
-  { x: 0.0, z: -3.0, normalX: 0, normalZ: -1, width: 3.2, height: 1.12, kind: 'barrier' },
+  // Zone 1 Foreground symmetric rusty barricade plates & curb trucks
+  { x: -2.8, z: -14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: 2.8, z: -14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: -4.1, z: -11.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.22, kind: 'vehicle' },
+  { x: 4.2, z: -11.4, normalX: 0, normalZ: -1, width: 3.1, height: 1.2, kind: 'vehicle' },
+  // Zone 2 Midtown Avenue & Side Alleys
+  { x: 0.0, z: -2.6, normalX: 0, normalZ: -1, width: 3.2, height: 1.12, kind: 'barrier' },
   { x: -9.8, z: -2.8, normalX: 0.2, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
-  { x: -4.8, z: 0.6, normalX: 0, normalZ: -1, width: 2.8, height: 1.22, kind: 'vehicle' },
-  { x: 3.9, z: 3.1, normalX: -0.25, normalZ: -1, width: 3.4, height: 1.25, kind: 'vehicle' },
-  { x: -2.4, z: 6.8, normalX: 0, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
+  { x: -4.4, z: 1.0, normalX: 0, normalZ: -1, width: 2.8, height: 1.22, kind: 'vehicle' },
+  { x: 3.9, z: 3.6, normalX: -0.25, normalZ: -1, width: 3.4, height: 1.25, kind: 'vehicle' },
+  { x: -2.6, z: 6.8, normalX: 0, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
   { x: 6.4, z: -1.4, normalX: -0.15, normalZ: -1, width: 2.8, height: 1.1, kind: 'barrier' },
   { x: 9.8, z: 12.2, normalX: -0.2, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
-  // Zone 3 Checkpoint Assault Cover (behind tanks & rusty barricades)
-  { x: -1.2, z: 14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: -5.0, z: 14.8, normalX: 0.1, normalZ: -1, width: 3.2, height: 1.25, kind: 'vehicle' },
-  { x: 5.2, z: 14.6, normalX: -0.1, normalZ: -1, width: 3.1, height: 1.22, kind: 'vehicle' },
-  { x: 1.8, z: 18.8, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  // Zone 3 Checkpoint Assault Cover (behind symmetric tanks & final rusty barricades)
+  { x: -2.0, z: 14.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: -4.9, z: 14.8, normalX: 0.1, normalZ: -1, width: 3.2, height: 1.25, kind: 'vehicle' },
+  { x: 5.0, z: 14.8, normalX: -0.1, normalZ: -1, width: 3.1, height: 1.22, kind: 'vehicle' },
+  { x: 2.2, z: 18.6, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
 ];
 
 export const ABANDONED_CITY_BARRELS: DestructibleBarrelDef[] = [
@@ -619,6 +669,9 @@ function placeNormalizedModel(
     const horizMax = Math.max(0.01, rawSize.x, rawSize.z);
     s = Math.min(s, def.maxFootprint / horizMax);
   }
+  if (!Number.isFinite(s) || s <= 0) {
+    return 0;
+  }
   inst.scale.setScalar(s);
 
   const pivot = new THREE.Group();
@@ -626,6 +679,16 @@ function placeNormalizedModel(
   pivot.rotation.y = def.rotY;
   inst.position.set(-ctr.x * s, -rawBox.min.y * s, -ctr.z * s);
   pivot.userData.proceduralWorldProp = true;
+
+  // Guard against corrupt quantized bounds encroaching into the central spawn camera corridor
+  if (def.maxFootprint && def.maxFootprint > 0) {
+    const checkBox = new THREE.Box3().setFromObject(inst);
+    const cSz = new THREE.Vector3();
+    checkBox.getSize(cSz);
+    if (cSz.x > def.maxFootprint * 1.4 || cSz.z > def.maxFootprint * 1.4) {
+      return 0;
+    }
+  }
 
   let addedLod = 0;
   if (def.lodHideDist && def.lodProxyColor !== undefined) {
@@ -1001,15 +1064,15 @@ export async function buildAbandonedCityLevel(
   // 2h. Real Rusty Corrugated Metal & Eroded Concrete Tactical Cover Plates
   //     (Using user's Textures_Barricade_30mo.zip -> battlefield/barricade_tex + Concrete012 + Bricks066!)
   const tacticalBarricades: Array<[number, number, number, number, number, THREE.Material]> = [
-    [-2.6, -14.2, 2.8, 1.08, 0.36, rustyBarricadeMat],
-    [2.6, -14.0, 2.8, 1.08, 0.36, rustyBarricadeMat],
-    [0.0, -3.0, 3.2, 1.12, 0.44, concreteMat],
+    [-2.8, -14.2, 2.8, 1.08, 0.36, rustyBarricadeMat],
+    [2.8, -14.2, 2.8, 1.08, 0.36, rustyBarricadeMat],
+    [0.0, -2.6, 3.2, 1.12, 0.44, concreteMat],
     [-9.8, -2.8, 2.5, 1.08, 0.36, rustyBarricadeMat],
-    [-2.4, 6.8, 2.6, 1.08, 0.42, brickWallMat],
+    [-2.6, 6.8, 2.6, 1.08, 0.42, brickWallMat],
     [6.4, -1.4, 2.7, 1.1, 0.4, rustyBarricadeMat],
     [9.8, 12.2, 2.5, 1.08, 0.36, rustyBarricadeMat],
-    [-1.2, 14.2, 2.9, 1.08, 0.42, concreteMat],
-    [1.8, 18.8, 2.9, 1.08, 0.42, rustyBarricadeMat],
+    [-2.0, 14.0, 2.9, 1.08, 0.42, concreteMat],
+    [2.2, 18.6, 2.9, 1.08, 0.42, rustyBarricadeMat],
   ];
   for (const [bx, bz, bw, bh, bd, mat] of tacticalBarricades) {
     const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
@@ -1119,10 +1182,10 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(patchInst);
   instancedObjects += 22;
 
-  // 3d. Concrete destruction rubble chunks (86 desktop / 52 mobile)
-  const rubCount = isMobile ? 52 : 86;
+  // 3d. Concrete destruction rubble chunks pushed cleanly to curbs/sidewalks (clear center avenue!)
+  const rubCount = isMobile ? 42 : 70;
   const rubInst = new THREE.InstancedMesh(
-    new THREE.DodecahedronGeometry(0.24, 0),
+    new THREE.DodecahedronGeometry(0.22, 0),
     new THREE.MeshStandardMaterial({
       map: rubbleCol ?? undefined,
       normalMap: rubbleNrm ?? undefined,
@@ -1134,10 +1197,10 @@ export async function buildAbandonedCityLevel(
   );
   for (let i = 0; i < rubCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (3.6 + rand() * 7.2), 0.07 + rand() * 0.08, -22 + rand() * 48);
+    dummy.position.set(side * (5.2 + rand() * 6.0), 0.14 + rand() * 0.05, -18 + rand() * 44);
     dummy.rotation.set(rand() * 1.2, rand() * Math.PI * 2, rand() * 1.2);
-    const sx = 0.55 + rand() * 1.45;
-    dummy.scale.set(sx, 0.35 + rand() * 0.65, sx * (0.65 + rand() * 0.55));
+    const sx = 0.5 + rand() * 1.15;
+    dummy.scale.set(sx, 0.32 + rand() * 0.52, sx * (0.65 + rand() * 0.45));
     dummy.updateMatrix();
     rubInst.setMatrixAt(i, dummy.matrix);
   }
@@ -1148,8 +1211,8 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(rubInst);
   instancedObjects += rubCount;
 
-  // 3e. Loose fallen dark bricks scattered near eroded walls & ruins!
-  const brickCount = isMobile ? 36 : 64;
+  // 3e. Loose fallen dark bricks scattered neatly along eroded walls & ruins
+  const brickCount = isMobile ? 28 : 52;
   const brickInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.26, 0.12, 0.16),
     new THREE.MeshStandardMaterial({
@@ -1162,9 +1225,9 @@ export async function buildAbandonedCityLevel(
   );
   for (let i = 0; i < brickCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (4.4 + rand() * 5.2), 0.06, -20 + rand() * 44);
-    dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
-    dummy.scale.set(0.85 + rand() * 0.5, 0.8 + rand() * 0.5, 0.85 + rand() * 0.5);
+    dummy.position.set(side * (5.8 + rand() * 4.2), 0.16, -16 + rand() * 40);
+    dummy.rotation.set((rand() - 0.5) * 0.2, rand() * Math.PI * 2, (rand() - 0.5) * 0.2);
+    dummy.scale.set(0.85 + rand() * 0.4, 0.8 + rand() * 0.4, 0.85 + rand() * 0.4);
     dummy.updateMatrix();
     brickInst.setMatrixAt(i, dummy.matrix);
   }
@@ -1174,13 +1237,13 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(brickInst);
   instancedObjects += brickCount;
 
-  // 3f. Overgrown dry grass/weed tufts along curb & sidewalk cracks
-  const grassCount = isMobile ? 36 : 60;
+  // 3f. Small low dry weed tufts strictly along OUTER sidewalk/wall edges (never near camera!)
+  const grassCount = isMobile ? 18 : 30;
   const tuftInst = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(0.22, 0.42, 4),
+    new THREE.ConeGeometry(0.11, 0.22, 4),
     new THREE.MeshStandardMaterial({
       map: grassCol ?? undefined,
-      color: 0x747044,
+      color: 0x6f6c42,
       roughness: 0.96,
       metalness: 0.0,
     }),
@@ -1188,10 +1251,10 @@ export async function buildAbandonedCityLevel(
   );
   for (let i = 0; i < grassCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (5.3 + rand() * 5.6), 0.22, -22 + rand() * 46);
-    dummy.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI * 2, (rand() - 0.5) * 0.22);
-    const sc = 0.65 + rand() * 0.85;
-    dummy.scale.set(sc, sc * (0.7 + rand() * 0.9), sc);
+    dummy.position.set(side * (7.8 + rand() * 3.2), 0.2, -14 + rand() * 38);
+    dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
+    const sc = 0.6 + rand() * 0.55;
+    dummy.scale.set(sc, sc * (0.65 + rand() * 0.55), sc);
     dummy.updateMatrix();
     tuftInst.setMatrixAt(i, dummy.matrix);
   }

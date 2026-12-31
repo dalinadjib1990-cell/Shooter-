@@ -344,7 +344,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  if (!snapshot.playHud.missionId && snapshot.playHud.activeWorldId === 'training_arena') {
+                  if (!snapshot.playHud.missionId) {
                     void managerRef.current?.startMission('abandoned_city');
                   } else {
                     managerRef.current?.setMode('play');
@@ -939,7 +939,7 @@ export default function App() {
       {snapshot && (
         <WorldSelectorModal
           open={worldsOpen}
-          activeWorldId={(snapshot.playHud.activeWorldId as WorldId) || 'training_arena'}
+          activeWorldId={(snapshot.playHud.activeWorldId as WorldId) || 'abandoned_city'}
           activeSectorId={snapshot.playHud.activeSectorId}
           loading={Boolean(snapshot.playHud.worldLoading)}
           onSelectWorld={(id) => {
