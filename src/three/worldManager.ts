@@ -17,6 +17,9 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { buildAbandonedCityLevel } from './abandonedCityLevel';
 import {
   buildBattlefieldLevel,
   type ElevatedSurface,
@@ -24,7 +27,7 @@ import {
 import type { MissionCoverHint } from './missionSystem';
 import type { DestructibleBarrelDef, SectorEnemyDef } from './openWorldSystem';
 
-export type WorldId = 'training_arena' | 'battlefield' | 'urban_base' | 'combat_forest' | 'ruins_valley';
+export type WorldId = 'abandoned_city' | 'training_arena' | 'battlefield' | 'urban_base' | 'combat_forest' | 'ruins_valley';
 
 export interface WorldSpec {
   id: WorldId;
@@ -42,6 +45,7 @@ export interface WorldSpec {
 }
 
 export const WORLD_ORDER: WorldId[] = [
+  'abandoned_city',
   'battlefield',
   'training_arena',
   'urban_base',
@@ -50,6 +54,25 @@ export const WORLD_ORDER: WorldId[] = [
 ];
 
 export const WORLD_CATALOG: Record<WorldId, WorldSpec> = {
+  abandoned_city: {
+    id: 'abandoned_city',
+    nameAr: 'المهمة 1: المدينة المهجورة',
+    subtitleAr: 'ممر قتالي سينمائي بين أنقاض المباني والمركبات المحترقة والحاجز العسكري وجبال الأفق',
+    sourceLabelAr: 'أصول حقيقية PBR + KTX2/Meshopt + LOD',
+    previewUrl: '/models/worlds/abandoned_city/tex/cobblestone_col.jpg',
+    fogColor: 0x3f352b,
+    fogDensity: 0.0095,
+    skyColor: 0x4f4336,
+    groundTint: 0xc2ab8d,
+    arenaRadius: 31.0,
+    playerSpawn: { x: 0, z: -17.5, yaw: 0 },
+    spawnPoints: [
+      { x: -3.5, z: -4.0 },
+      { x: 3.8, z: -3.2 },
+      { x: -5.4, z: 9.0 },
+      { x: 2.4, z: 18.0 },
+    ],
+  },
   battlefield: {
     id: 'battlefield',
     nameAr: 'ميدان القتال المتكامل',
@@ -220,11 +243,34 @@ const RUINS_PLACEMENTS: PlacementDef[] = [
 
 export class WorldManager {
   private readonly gltfLoader = new GLTFLoader();
+  private ktx2Loader: KTX2Loader | null = null;
+  private isMobile = false;
   private readonly texLoader = new THREE.TextureLoader();
   private readonly glbCache = new Map<string, THREE.Group>();
   private readonly texCache = new Map<string, THREE.Texture>();
   private activeWorldId: WorldId = 'training_arena';
   private activeGroup: THREE.Group | null = null;
+
+  constructor() {
+    this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+  }
+
+  public setRenderer(renderer: THREE.WebGLRenderer): void {
+    if (this.ktx2Loader) return;
+    try {
+      const ktx = new KTX2Loader();
+      ktx.setTranscoderPath('/basis/');
+      ktx.detectSupport(renderer);
+      this.gltfLoader.setKTX2Loader(ktx);
+      this.ktx2Loader = ktx;
+    } catch {
+      // Fallback gracefully if WebGL compressed texture probing fails
+    }
+  }
+
+  public setMobile(isMobile: boolean): void {
+    this.isMobile = isMobile;
+  }
 
   public get currentWorldId(): WorldId {
     return this.activeWorldId;
@@ -265,6 +311,7 @@ export class WorldManager {
   }
 
   public clearGroup(group: THREE.Group): void {
+    group.userData.abandonedCityToken = '';
     const toRemove = [...group.children];
     for (const child of toRemove) {
       child.traverse((o) => {
@@ -299,6 +346,24 @@ export class WorldManager {
         spec,
         colliders: [],
         spawnPoints: spec.spawnPoints.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+      };
+    }
+
+    // Mission 1: Abandoned City — real imported GLB/OBJ/FBX assets, PBR, LOD, instancing & mountains
+    if (id === 'abandoned_city') {
+      const ac = await buildAbandonedCityLevel(targetGroup, maxAnisotropy, this.isMobile, {
+        loadGlbPrototype: (u) => this.loadGlbPrototype(u),
+        loadTilingTexture: (u, r, a, c) => this.loadTilingTexture(u, r, a, c),
+        glbCache: this.glbCache,
+      });
+      return {
+        spec,
+        colliders: ac.colliders,
+        spawnPoints: spec.spawnPoints.map((p) => new THREE.Vector3(p.x, 0, p.z)),
+        elevatedSurfaces: ac.elevatedSurfaces,
+        coverHints: ac.coverHints,
+        barrels: ac.barrels,
+        enemies: ac.enemies,
       };
     }
 
@@ -486,6 +551,8 @@ export class WorldManager {
 
   public dispose(): void {
     if (this.activeGroup) this.clearGroup(this.activeGroup);
+    this.ktx2Loader?.dispose();
+    this.ktx2Loader = null;
     this.texCache.forEach((t) => t.dispose());
     this.texCache.clear();
     this.glbCache.clear();

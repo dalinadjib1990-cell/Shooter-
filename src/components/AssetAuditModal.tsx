@@ -1,5 +1,6 @@
-import React from 'react';
-import { CheckCircle2, AlertTriangle, X, Layers, FileArchive } from 'lucide-react';
+import React, { useState } from 'react';
+import { CheckCircle2, AlertTriangle, X, Layers, FileArchive, FolderKanban } from 'lucide-react';
+import { ASSET_AUDIT_SUMMARY } from '../data/assetCatalog';
 import { CATEGORY_LABELS_AR, type WarriorAnimManifestEntry } from '../types';
 
 interface AssetAuditModalProps {
@@ -9,6 +10,7 @@ interface AssetAuditModalProps {
 }
 
 export const AssetAuditModal: React.FC<AssetAuditModalProps> = ({ open, onClose, manifest }) => {
+  const [tab, setTab] = useState<'env' | 'character'>('env');
   if (!open) return null;
 
   const totalRawMB = (manifest.reduce((s, m) => s + m.rawSizeKB, 0) / 1024).toFixed(1);
@@ -25,9 +27,9 @@ export const AssetAuditModal: React.FC<AssetAuditModalProps> = ({ open, onClose,
           <div className="flex items-center gap-2.5">
             <Layers className="w-5 h-5 text-amber-400" />
             <div>
-              <h2 className="text-base font-bold text-white">تقرير فحص الأصول والهياكل (المرحلة الأولى)</h2>
+              <h2 className="text-base font-bold text-white">تقرير فحص الأصول وتصنيف المشروع</h2>
               <p className="text-[11px] text-slate-400">
-                محارب الصحراء (Black Sentinel) — مطابقة 100% UV · تحسين 50× لحجم الحركات على الهاتف
+                فحص فعلي لـ {ASSET_AUDIT_SUMMARY.totalRootFiles} ملفاً · فصل كامل بين الأسلحة والمؤثرات والبيئة والمهمات المستقبلية
               </p>
             </div>
           </div>
@@ -41,8 +43,99 @@ export const AssetAuditModal: React.FC<AssetAuditModalProps> = ({ open, onClose,
           </button>
         </div>
 
+        {/* Tabs */}
+        <div className="flex items-center gap-2 px-5 pt-3 border-b border-white/8 bg-[#0c1017]">
+          <button
+            type="button"
+            onClick={() => setTab('env')}
+            className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+              tab === 'env' ? 'border-amber-400 text-amber-300' : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            فهرس الأصول (7 مجموعات) والمهمات المستقبلية
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('character')}
+            className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
+              tab === 'character' ? 'border-amber-400 text-amber-300' : 'border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            الشخصية والحركات ({manifest.length})
+          </button>
+        </div>
+
         {/* Scrollable Body */}
         <div className="overflow-y-auto studio-scroll p-5 space-y-5 text-xs text-slate-200">
+          {tab === 'env' ? (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="p-3 rounded-xl bg-white/5 border border-white/8">
+                  <div className="text-[11px] text-slate-400">ملفات الجذر المفحوصة</div>
+                  <div className="font-bold text-amber-300 mt-1 tabular-nums">{ASSET_AUDIT_SUMMARY.totalRootFiles} ملف</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">دون حذف أي ملف</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white/5 border border-white/8">
+                  <div className="text-[11px] text-slate-400">نسخ مكررة (MD5)</div>
+                  <div className="font-bold text-slate-200 mt-1 tabular-nums">{ASSET_AUDIT_SUMMARY.duplicateFiles} نسخة</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">محفوظة دون استخدام مزدوج</div>
+                </div>
+                <div className="p-3 rounded-xl bg-white/5 border border-white/8 col-span-2 sm:col-span-1">
+                  <div className="text-[11px] text-slate-400">المهمة المبنية حالياً</div>
+                  <div className="font-bold text-emerald-300 mt-1">1. المدينة المهجورة</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">PBR + KTX2/Meshopt + LOD</div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold text-white mb-2">التصنيف الأساسي للأصول (7 مجموعات منفصلة)</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {ASSET_AUDIT_SUMMARY.groups.map((g) => (
+                    <div key={g.id} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
+                      <div className="text-[11px] font-semibold text-white">{g.titleAr}</div>
+                      <div className="text-left shrink-0 tabular-nums">
+                        <div className="text-[11px] font-bold text-amber-300">{g.unique} فريد / {g.total}</div>
+                        <div className="text-[10px] text-slate-400">{g.mb} MB</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center gap-2 mb-2">
+                  <FolderKanban className="w-4 h-4 text-sky-400" />
+                  <h3 className="text-xs font-bold text-white">تصنيف منفصل للمهمات المستقبلية (غير مبنية حالياً)</h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {ASSET_AUDIT_SUMMARY.futureMissions.map((fm) => (
+                    <div key={fm.id} className="p-3 rounded-xl bg-sky-500/6 border border-sky-400/20">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="font-bold text-sky-200 text-[11px]">{fm.titleAr}</span>
+                        <span className="text-[10px] text-slate-400 tabular-nums">{fm.count} أصل</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 leading-relaxed font-mono-code break-words">
+                        {fm.assets.slice(0, 6).join(' · ')}{fm.count > 6 ? ' ...' : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-1 text-[11px]">
+                <div className="font-bold text-amber-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>ملاحظات تدقيق الملفات</span>
+                </div>
+                <ul className="list-disc pr-4 text-slate-300 space-y-0.5">
+                  {ASSET_AUDIT_SUMMARY.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          ) : (
+            <>
           {/* Summary KPI strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 rounded-xl bg-white/5 border border-white/8">
@@ -137,6 +230,8 @@ export const AssetAuditModal: React.FC<AssetAuditModalProps> = ({ open, onClose,
               </table>
             </div>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

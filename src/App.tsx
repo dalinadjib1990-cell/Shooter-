@@ -387,7 +387,7 @@ export default function App() {
                 <span className="hidden sm:inline">العوالم</span>
               </button>
             )}
-            {snapshot && snapshot.animManifest.length > 0 && (
+            {snapshot && (
               <button
                 type="button"
                 onClick={() => setAuditOpen(true)}

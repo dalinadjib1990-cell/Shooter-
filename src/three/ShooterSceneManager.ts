@@ -548,6 +548,8 @@ export class ShooterSceneManager {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.maxAnisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.isMobileDevice ? 4 : 8);
+    this.worldManager.setRenderer(this.renderer);
+    this.worldManager.setMobile(this.isMobileDevice);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -566,8 +568,8 @@ export class ShooterSceneManager {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    // Camera
-    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 140);
+    // Camera (far=240 accommodates distant mountain ridges & atmospheric horizon fog)
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 240);
     this.camera.position.set(2.35, 1.85, 3.65);
 
     // OrbitControls for full 360° rotate + smooth zoom
@@ -2549,7 +2551,22 @@ export class ShooterSceneManager {
 
   private applyWorldLightingMood(id: WorldId): void {
     if (!this.hemiLight || !this.keyLight) return;
-    if (id === 'battlefield') {
+    if (id === 'abandoned_city') {
+      // Cinematic late-afternoon dusty sun casting crisp alley shadows
+      this.hemiLight.color.setHex(0xb8c5d6);
+      this.hemiLight.groundColor.setHex(0x4a3b2c);
+      this.hemiLight.intensity = 1.04;
+      this.keyLight.color.setHex(0xffd8a1);
+      this.keyLight.intensity = 2.75;
+      this.keyLight.position.set(11.5, 14.5, -8.5);
+      const sd = this.isMobileDevice ? 14 : 24;
+      this.keyLight.shadow.camera.left = -sd;
+      this.keyLight.shadow.camera.right = sd;
+      this.keyLight.shadow.camera.top = sd;
+      this.keyLight.shadow.camera.bottom = -sd;
+      this.keyLight.shadow.camera.far = 55;
+      this.keyLight.shadow.camera.updateProjectionMatrix();
+    } else if (id === 'battlefield') {
       // Warm Golden-Hour desert military sunlight
       this.hemiLight.color.setHex(0xf2d1a0);
       this.hemiLight.groundColor.setHex(0x4d3a27);
@@ -2764,7 +2781,13 @@ export class ShooterSceneManager {
       }
 
       this.sectorSurface =
-        id === 'urban_base' ? 'asphalt' : id === 'combat_forest' ? 'grass' : id === 'battlefield' || id === 'ruins_valley' ? 'gravel' : 'sand';
+        id === 'urban_base' || id === 'abandoned_city'
+          ? 'asphalt'
+          : id === 'combat_forest'
+            ? 'grass'
+            : id === 'battlefield' || id === 'ruins_valley'
+              ? 'gravel'
+              : 'sand';
 
       this.syncMissionHud();
       const spawnGroundY = this.getGroundHeightAt(spec.playerSpawn.x, spec.playerSpawn.z);
@@ -5160,8 +5183,8 @@ export class ShooterSceneManager {
 
     const groundY = this.getGroundHeightWithRaycast(this.playerPos.x, this.playerPos.z, this.playerPos.y);
     this.currentGroundY = groundY;
-    if (this.activeWorldId === 'battlefield') {
-      this.sectorSurface = Math.abs(this.playerPos.x) < 4.5 ? 'asphalt' : 'gravel';
+    if (this.activeWorldId === 'battlefield' || this.activeWorldId === 'abandoned_city') {
+      this.sectorSurface = Math.abs(this.playerPos.x) < 5.5 ? 'asphalt' : 'gravel';
     }
     const snapDownRamp =
       this.wasGrounded &&
