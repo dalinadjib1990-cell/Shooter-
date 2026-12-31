@@ -14,7 +14,7 @@ export interface AttachedWeaponRig {
   clearCustomWeapon: (cls: 'firearm' | 'melee') => void;
   rotateCustomWeapon: (cls: 'firearm' | 'melee') => void;
   /** Gently orients the active firearm barrel straight toward targetDirWorld (enemy/reticle). */
-  alignActiveWeaponToward: (targetDirWorld: THREE.Vector3, weight: number) => void;
+  alignActiveWeaponToward: (targetDirWorld: THREE.Vector3, weight: number, lockedAim?: boolean) => void;
   /** Connects long-gun barrel strictly from RightHand grip -> LeftHand foregrip with optics UP! */
   alignWeaponToBothHands: (weight: number) => void;
   /** Applies isolated visual recoil (pitch kick + rear kick) strictly onto weaponPivot POST-aim! */
@@ -589,7 +589,11 @@ export function attachDesertWarriorWeapons(
     socket.rotation.y += Math.PI / 2;
   };
 
-  const alignActiveWeaponToward = (targetDirWorld: THREE.Vector3, weight: number): void => {
+  const alignActiveWeaponToward = (
+    targetDirWorld: THREE.Vector3,
+    weight: number,
+    lockedAim = false,
+  ): void => {
     const w = THREE.MathUtils.clamp(weight, 0, 1);
     if (w <= 0.001 || targetDirWorld.lengthSq() < 0.0001) {
       firearmHandPivot.quaternion.slerp(firearmBaseQuat, 0.25);
@@ -615,13 +619,14 @@ export function attachDesertWarriorWeapons(
     // Convert desired world rotation into RightHand local space
     _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
 
-    // Safety clamp so gun never flips across the chest/neck (max ~33 deg from natural two-handed grip)
+    // When lockedAim is active (aiming/firing/peeking), allow full correction so wrist recoil NEVER pulls barrel off target
     _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
     const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
-    const clampedWeight = angleDiff > 0.58 ? w * (0.58 / angleDiff) : w;
+    const maxAngle = lockedAim ? 1.28 : 0.72;
+    const clampedWeight = angleDiff > maxAngle ? w * (maxAngle / angleDiff) : w;
 
     _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
-    firearmHandPivot.quaternion.slerp(_baseQuat, 0.36);
+    firearmHandPivot.quaternion.slerp(_baseQuat, lockedAim ? 0.86 : 0.45);
   };
 
   const alignWeaponToBothHands = (weight: number): void => {

@@ -338,6 +338,7 @@ export interface PlayHudState {
   reloading: boolean;
   activeAction: string;
   hitFlash: boolean;
+  reticleOnTarget?: boolean;
   speedRatio: number;
   soundMuted: boolean;
   weaponClass: WeaponClass;

@@ -431,9 +431,16 @@ export default function App() {
           >
             <Crosshair
               className={`w-7 h-7 transition-transform duration-75 ${
-                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/80 scale-100'
+                snapshot.playHud.hitFlash
+                  ? 'text-amber-300 scale-125 drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]'
+                  : snapshot.playHud.reticleOnTarget
+                    ? 'text-red-500 scale-110 drop-shadow-[0_0_8px_rgba(239,68,68,0.95)]'
+                    : 'text-white/85 scale-100'
               }`}
             />
+            {snapshot.playHud.reticleOnTarget && (
+              <span className="absolute w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,1)]" />
+            )}
           </div>
 
           {/* Slim Right-Top Play Exit + Fullscreen Controls */}
