@@ -1,0 +1,41 @@
+{
+  "name": "iron-ridge",
+  "version": "0.1.0",
+  "description": "TypeScript and Three.js 3D tank arena with physics, bots, and same-origin multiplayer rooms.",
+  "type": "module",
+  "private": false,
+  "homepage": "https://github.com/dhb118/opentop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dhb118/opentop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dhb118/opentop/issues"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "threejs",
+    "typescript",
+    "tank-game",
+    "webgl",
+    "multiplayer",
+    "browser-game",
+    "physics"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "three": "^0.184.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.184.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

@@ -1,0 +1,648 @@
+# Blender MTL File: 'Military Base.blend'
+# Material Count: 56
+
+newmtl Barage
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.307500 0.307500 0.307500
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Mur en beton long copie.png
+
+newmtl Barile
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.405655 0.091530 0.077660
+Ks 1.000000 1.000000 1.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd F:\Ousmane's files\Fiechier ouzer\Blender 3D\Textures\Deco\Bariles & Box\screentext fire.png
+map_Ks F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Deco\\Bariles & Box\\screentext fire.png
+
+newmtl Barriere
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.248651 0.079728 0.056796
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Bariere.png
+
+newmtl Barriere_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.248651 0.079728 0.056796
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Bariere.png
+
+newmtl Beton
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.683983 0.683983 0.683983
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Mur en beton arme court.jpg
+map_Bump -bm 0.500000 Mur en beton arme court.jpg
+
+newmtl Beton_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.683983 0.683983 0.683983
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Bump -bm 0.500000 Mur en beton arme court.jpg
+map_Kd Mur en beton arme court.jpg
+
+newmtl Blanc_de_Flag
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+
+newmtl Box
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.219065 0.166024 0.063372
+Ks 0.018519 0.018519 0.018519
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd F:\Ousmane's files\Fiechier ouzer\Blender 3D\Textures\Deco\Bariles & Box\BOX 1.0.png
+map_Bump F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Deco\\Bariles & Box\\BOX 1.0.png
+
+newmtl Brik
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.397538 0.397538 0.397538
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Mur de briques Claire.jpg
+map_Bump -bm -0.500000 Mur de briques Claire.jpg
+
+newmtl C130_Parking
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.287072 0.287072 0.287072
+Ks 0.050000 0.050000 0.050000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd C130 Parking.png
+map_Bump C130 Parking.png
+
+newmtl Dos_d'ane
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Dos d'ane.png
+map_Bump -bm -0.500000 Dos d'ane.png
+
+newmtl Fan
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.207839 0.207839 0.207839
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Flror_Metal
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Metal_Steel_Textured_White_.jpg
+map_Bump -bm 0.200000 Metal_Steel_Textured_White_.jpg
+map_Ks Metal_Steel_Textured_White_.jpg
+
+newmtl Flror_Metal_(Tex)Heliport.jpg
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd (Tex)Heliport.jpg
+map_Bump -bm 0.200000 Metal_Steel_Textured_White_.jpg
+map_Ks Metal_Steel_Textured_White_.jpg
+
+newmtl Grille_
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.110067 0.110067 0.110067
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 0.000000
+illum 2
+map_Kd Grille cl.png
+map_Bump -bm -5.000000 Grille cl.png
+map_Ks Grille cl.png
+map_d Grille cl.png
+
+newmtl Helisurface
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.358383 0.358383 0.358383
+Ks 0.091729 0.091729 0.091729
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd (Tex)Heliport.jpg
+map_Bump (Tex)Heliport.jpg
+
+newmtl Light_1
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 1.000000 1.000000 1.000000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Light_2
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.308539 0.043510
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Light_heli
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd (Tex)Heliport.jpg
+
+newmtl Light_heli_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Material
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.625884 0.640000 0.540904
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+
+newmtl Material.001
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 0.000000
+illum 0
+map_Kd F:\Ousmane's files\Fiechier ouzer\Blender 3D\Textures\Ground\Planete\Clouds-ye7j.png
+map_Bump -bm 1.666667 F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Ground\\Planete\\Clouds-ye7j.png
+map_d F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Ground\\Planete\\Clouds-ye7j.png
+
+newmtl Material.002
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Material.003
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.078663 0.106291 0.051912
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Citerne Explosif.png
+
+newmtl Material.003_NONE
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.078663 0.106291 0.051912
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Citerne Explosif.png
+
+newmtl Material_#37
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.115993 0.166333 0.064811
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd F:\Ousmane's files\Fiechier ouzer\Blender 3D\Textures\Buildings\Military Camp\Tent_Defuse.tga
+map_Bump F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Buildings\\Military Camp\\Tent_Normal.tga
+map_Ks F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Buildings\\Military Camp\\Tent_Spec.tga
+
+newmtl Metal_1
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.130114 0.130114 0.130114
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Metal_1_(Tex)Heliport.jpg
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.130114 0.130114 0.130114
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd (Tex)Heliport.jpg
+
+newmtl Metal_1_Grille_cl.png
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.130114 0.130114 0.130114
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Grille cl.png
+
+newmtl Metal_2
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.261100 0.261100 0.261100
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Metal_2_Mur_panit_1.png
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.261100 0.261100 0.261100
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Mur panit 1.png
+
+newmtl Mur_du_Centre
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.536161 0.286638
+Ks 0.222222 0.222222 0.222222
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Bump -bm -0.500000 Mur de briques sombre claire.png
+map_Kd Mur de briques sombre claire.png
+
+newmtl Mur_du_Centre_Mur_de_briques_sombre_claire.png
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.536161 0.286638
+Ks 0.222222 0.222222 0.222222
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Mur de briques sombre claire.png
+map_Bump -bm -0.500000 Mur de briques sombre claire.png
+
+newmtl Mur_paint_1
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.430580 0.359660 0.114822
+Ks 0.141509 0.141509 0.141509
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Mur panit 1.png
+map_Bump Mur panit 1.png
+
+newmtl Paneau
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Paneau.png
+
+newmtl Piste
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.314492 0.314492 0.314492
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Piste.png
+map_Bump Piste.png
+
+newmtl Plack
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.185313 0.236554 0.096923
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Plaques 1.png
+map_Bump -bm 0.500000 Plaques 1.png
+map_Ks Plaques 1.png
+
+newmtl Plack_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.185313 0.236554 0.096923
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Bump -bm 0.500000 Plaques 1.png
+map_Kd Plaques 1.png
+map_Ks Plaques 1.png
+
+newmtl Porte_Sinple
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.285643 0.343381 0.249869
+Ks 0.314815 0.314815 0.314815
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Porte Simple.png
+map_Ks Porte Simple.png
+
+newmtl Protect_Ar_jet
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.510665 0.168152
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Protection arreie jet.png
+map_Bump Protection arreie jet.png
+map_Ks Protection arreie jet.png
+
+newmtl Protect_lateral
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.267459 0.190823 0.116821
+Ks 0.100000 0.100000 0.100000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Protection laterale jet.png
+map_Bump -bm 5.000000 Protection laterale jet.png
+map_Ks Protection laterale jet.png
+
+newmtl Route
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.373761 0.373761 0.373761
+Ks 0.129630 0.129630 0.129630
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd road_road_0021_01_preview.jpg
+map_Bump road_road_0021_01_preview.jpg
+
+newmtl SN_Flag
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd F:\Ousmane's files\Fiechier ouzer\Blender 3D\Textures\Deco\FLAGS\Sénégal Flag.PNG
+
+newmtl SN_Flag_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd F:\\Ousmane's files\\Fiechier ouzer\\Blender 3D\\Textures\\Deco\\FLAGS\\Sénégal Flag.PNG
+
+newmtl Sci-Fi_1
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.072270 0.125947 0.038363
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Sci-fi Decos pk01_scene.jpg
+map_Bump Sci-fi Decos pk01_scene.jpg
+
+newmtl Sci-fi_wall_1
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.147576 0.147576 0.147576
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Sci-fi wall 1.jpg
+map_Bump Sci-fi wall 1.jpg
+map_Ks Sci-fi wall 1.jpg
+
+newmtl Sci-fi_wall_1_NONE
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.147576 0.147576 0.147576
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Bump Sci-fi wall 1.jpg
+map_Kd Sci-fi wall 1.jpg
+map_Ks Sci-fi wall 1.jpg
+
+newmtl Stop
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.640000 0.640000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd panneau_stop.jpg
+
+newmtl Tarmac
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.307500 0.307500 0.307500
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd rome_streets2-old.jpg
+map_Bump rome_streets2-old.jpg
+
+newmtl Tarmac_2
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.207839 0.207839 0.207839
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Terrain Desert.jpg
+
+newmtl Terrain
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.501331 0.487556 0.410442
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Terrain Desert.jpg
+map_Bump Terrain Desert.jpg
+
+newmtl Terrain_Herbeu
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.640000 0.618115 0.463617
+Ks 0.000000 0.000000 0.000000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 1
+map_Kd Terrain Herbeux.png
+map_Bump Terrain Herbeux.png
+
+newmtl Tower_Metal_
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.077181 0.085228 0.069596
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Vertt_1
+Ns 749.999996
+Ka 1.000000 1.000000 1.000000
+Kd 0.084006 0.113920 0.051200
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+
+newmtl Vitre
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.021768 0.021768 0.021768
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Vitre.png
+
+newmtl Vitre_Vitre.png
+Ns 96.078431
+Ka 1.000000 1.000000 1.000000
+Kd 0.021768 0.021768 0.021768
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.000000
+d 1.000000
+illum 2
+map_Kd Vitre.png
