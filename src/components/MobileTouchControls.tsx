@@ -33,6 +33,7 @@ interface MobileTouchControlsProps {
   onCombo: () => void;
   onAim: (active: boolean) => void;
   onFireHold: (active: boolean) => void;
+  onLook: (dx: number, dy: number) => void;
   onReload: () => void;
   onSwitchWeapon: () => void;
 }
@@ -58,6 +59,7 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
   onCombo,
   onAim,
   onFireHold,
+  onLook,
   onReload,
   onSwitchWeapon,
 }) => {
@@ -106,6 +108,28 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
     pointerIdRef.current = null;
     setKnob({ x: 0, y: 0 });
     onMove(0, 0);
+  };
+
+  // The fire finger keeps shooting wherever it slides, and dragging it turns the aim
+  const fireRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const handleFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (fireRef.current) return;
+    fireRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onFireHold(true);
+  };
+  const handleFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const last = fireRef.current;
+    if (!last || last.id !== e.pointerId) return;
+    onLook(e.clientX - last.x, e.clientY - last.y);
+    last.x = e.clientX;
+    last.y = e.clientY;
+  };
+  const handleFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (fireRef.current?.id !== e.pointerId) return;
+    fireRef.current = null;
+    onFireHold(false);
   };
 
   // Hold Kick >= 320ms => automatic Triple Kick Combo! Tap => alternating Capoeira / Flying Kick.
@@ -376,14 +400,9 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  onAim(true);
+                  onAim(!hud.isAiming);
                 }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onAim(false);
-                }}
-                onPointerLeave={() => onAim(false)}
-                onPointerCancel={() => onAim(false)}
+                aria-pressed={hud.isAiming}
                 className={`${btnBase} w-12 h-12 ${
                   hud.isAiming
                     ? 'bg-sky-500 border-sky-200 text-[#0c0f14]'
@@ -397,16 +416,11 @@ export const MobileTouchControls: React.FC<MobileTouchControlsProps> = ({
 
               <button
                 type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onFireHold(true);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onFireHold(false);
-                }}
-                onPointerLeave={() => onFireHold(false)}
-                onPointerCancel={() => onFireHold(false)}
+                onPointerDown={handleFireDown}
+                onPointerMove={handleFireMove}
+                onPointerUp={handleFireUp}
+                onPointerCancel={handleFireUp}
+                onLostPointerCapture={handleFireUp}
                 className={`${btnBase} w-15 h-15 sm:w-16 sm:h-16 bg-amber-500 border-amber-200 text-[#0c0f14]`}
                 aria-label="إطلاق نار"
               >

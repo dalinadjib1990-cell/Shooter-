@@ -343,6 +343,7 @@ export interface PlayHudState {
   weaponClass: WeaponClass;
   comboStep: number;
   isAiming: boolean;
+  onTarget: boolean;
   isBlocking: boolean;
   isCrouching: boolean;
   isCrawling: boolean;

@@ -88,6 +88,9 @@ const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
 const _vecC = new THREE.Vector3();
 const _camGoalPos = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _parentQ = new THREE.Quaternion();
+const _twistQ = new THREE.Quaternion();
 const _camGoalTarget = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _aimDir = new THREE.Vector3();
@@ -264,6 +267,19 @@ export class ShooterSceneManager {
   private virtualFireHold = false;
   private aimHoldTimer = 0;
 
+  // Third-person over-the-shoulder camera and the point under the crosshair
+  private readonly camPivot = new THREE.Vector3();
+  private camPivotReady = false;
+  private camDistance = 3.8;
+  private camShoulder = 0.5;
+  private readonly aimPoint = new THREE.Vector3(0, 1.4, 20);
+  private lookPointerId: number | null = null;
+  // Legs turn toward the run direction while the chest stays on the crosshair
+  private legYaw = 0;
+  private walkingBackward = false;
+  private legYawTarget = 0;
+  private readonly legBones: Array<{ bone: THREE.Object3D; saved: THREE.Quaternion }> = [];
+
   // Combat combo, triple-kick chain, vaulting & hitbox tracking
   private comboStep = 0;
   private punchStep = 0;
@@ -318,6 +334,7 @@ export class ShooterSceneManager {
     weaponClass: 'unarmed',
     comboStep: 0,
     isAiming: false,
+    onTarget: false,
     isBlocking: false,
     isCrouching: false,
     isCrawling: false,
@@ -1626,6 +1643,8 @@ export class ShooterSceneManager {
   }
 
   public setMode(mode: AppMode): void {
+    if (this.charWrapper) this.charWrapper.visible = true;
+    this.camPivotReady = false;
     if (this.mode === mode) return;
     this.mode = mode;
     this.transitionActive = false;
@@ -2286,6 +2305,9 @@ export class ShooterSceneManager {
 
   public triggerDeathPreview(): void {
     this.isDeadState = true;
+    this.virtualAim = false;
+    this.virtualFireHold = false;
+    this.playHud.isAiming = false;
     this.tripleKickQueue = [];
     this.playHud.tripleKickActive = false;
     this.deathStep = (this.deathStep % 3) + 1;
@@ -2364,10 +2386,9 @@ export class ShooterSceneManager {
 
     // Orient barrel strictly toward enemy reticle direction before reading muzzle world tip!
     if (this.mode === 'play') {
-      _forward
-        .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-        .normalize();
-      this.playerYaw = Math.atan2(_forward.x, _forward.z);
+      this.playerYaw = this.camOrbitYaw + Math.PI;
+      this.updateAimPoint();
+      _forward.subVectors(this.aimPoint, this.getMuzzleWorldPos()).normalize();
       this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
     } else if (this.charWrapper) {
       this.charWrapper.getWorldDirection(_forward).normalize();
@@ -2379,6 +2400,7 @@ export class ShooterSceneManager {
     }
 
     const origin = this.getMuzzleWorldPos();
+    if (this.mode === 'play') _forward.subVectors(this.aimPoint, origin).normalize();
     this.vfx.triggerMuzzleFlash(origin, _forward);
 
     if (this.mode === 'play') {
@@ -2415,7 +2437,7 @@ export class ShooterSceneManager {
 
         const impactPoint = hitTarget
           ? origin.clone().addScaledVector(rayDir, minDist)
-          : origin.clone().addScaledVector(rayDir, 18);
+          : origin.clone().addScaledVector(rayDir, origin.distanceTo(this.aimPoint));
         if (!hitTarget) impactPoint.y = Math.max(0.08, impactPoint.y);
 
         if (spec.splashRadius && p === 0) {
@@ -2661,6 +2683,10 @@ export class ShooterSceneManager {
     _moveDir.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
 
     const hasInput = !this.isDeadState && !this.virtualBlock && _moveDir.lengthSq() > 0.01;
+    const sprintingAway = isRunning && hasInput && !this.isAimingWeapon();
+    const armedFacing =
+      this.weaponClass === 'firearm' && !this.isDeadState && !this.gunStowed && this.actionLockTimer <= 0 && !sprintingAway;
+    const aimYaw = this.camOrbitYaw + Math.PI;
     if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
       _moveDir.normalize();
@@ -2669,12 +2695,8 @@ export class ShooterSceneManager {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 11, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 11, dt);
 
-      const targetYaw = this.isAimingWeapon()
-        ? this.camOrbitYaw + Math.PI
-        : Math.atan2(_moveDir.x, _moveDir.z);
-      let diff = targetYaw - this.playerYaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
+      let diff = (armedFacing ? aimYaw : Math.atan2(_moveDir.x, _moveDir.z)) - this.playerYaw;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
 
       // Trigger real Mixamo "Change Direction" clip on sharp >105° turn while running!
       const speedNow = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -2686,7 +2708,7 @@ export class ShooterSceneManager {
         this.actionLockTimer <= 0 &&
         this.sharpTurnCooldown <= 0 &&
         speedNow > 3.6 &&
-        !this.isAimingWeapon() &&
+        !armedFacing &&
         Math.abs(diff) > 1.85
       ) {
         this.sharpTurnCooldown = 0.8;
@@ -2696,10 +2718,25 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'change_dir';
       }
 
-      this.playerYaw += diff * Math.min(1, dt * 12);
+      if (!armedFacing) this.playerYaw += diff * Math.min(1, dt * 12);
     } else {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 12, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 12, dt);
+    }
+
+    // An armed player keeps facing the crosshair, standing or moving
+    this.legYawTarget = 0;
+    this.walkingBackward = false;
+    if (armedFacing) {
+      const turn = Math.atan2(Math.sin(aimYaw - this.playerYaw), Math.cos(aimYaw - this.playerYaw));
+      this.playerYaw += turn * Math.min(1, dt * 20);
+      if (hasInput && this.playerGrounded && !this.virtualCrawl) {
+        let move = Math.atan2(_moveDir.x, _moveDir.z) - aimYaw;
+        move = Math.atan2(Math.sin(move), Math.cos(move));
+        this.walkingBackward = Math.abs(move) > 1.75;
+        if (this.walkingBackward) move -= Math.sign(move) * Math.PI;
+        this.legYawTarget = THREE.MathUtils.clamp(move, -1.2, 1.2);
+      }
     }
 
     // Gravity & Jump
@@ -2792,7 +2829,7 @@ export class ShooterSceneManager {
           const armed = this.weaponClass === 'firearm';
           this.playClipById(
             moving ? (armed ? 'armed_crouch_walk' : 'walk_crouch_right') : armed ? 'armed_crouch_ready' : 'crouch_idle',
-            0.18, false, 1.0,
+            0.18, false, moving && this.walkingBackward ? -1.0 : 1.0,
           );
         } else {
           this.playSlotAction('idle', 0.18);
@@ -2801,7 +2838,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'crouch';
       } else if (horizSpeed > 5.4) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.16, false, 1.12);
+          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_run' : 'proc_sprint', 0.16, false, this.walkingBackward ? -1.12 : 1.12);
         } else {
           this.playSlotAction('run', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -2812,7 +2849,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'sprint';
       } else if (horizSpeed > 0.45) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_walk_ready' : 'walk_fwd_left', 0.18, false, 1.0);
+          this.playClipById(this.isAimingWeapon() ? 'armed_walk_aim' : this.weaponClass === 'firearm' ? 'armed_walk_ready' : 'walk_fwd_left', 0.18, false, this.walkingBackward ? -1.0 : 1.0);
         } else {
           this.playSlotAction('walk', 0.18);
           if (this.currentAction && this.autoRigged) {
@@ -2846,25 +2883,8 @@ export class ShooterSceneManager {
 
     // Hand-grip / aim alignment runs cleanly after mixer.update inside tick()!
 
-    const camDist = this.virtualAim ? (this.weaponId === 'sniper' ? 2.45 : 3.1) : 4.6;
-    const camHeight = (this.virtualAim ? 1.66 : 2.0) + Math.sin(this.camOrbitPitch) * 2.1;
-    _camGoalTarget.set(this.playerPos.x, this.playerPos.y + (this.virtualCrawl ? 0.72 : this.virtualCrouch ? 1.08 : 1.38), this.playerPos.z);
-    _camGoalPos.set(
-      this.playerPos.x + Math.sin(this.camOrbitYaw) * camDist,
-      Math.max(0.85, this.playerPos.y + camHeight),
-      this.playerPos.z + Math.cos(this.camOrbitYaw) * camDist,
-    );
-
-    if (this.camShake > 0) {
-      this.camShake = Math.max(0, this.camShake - dt * 1.4);
-      _camGoalPos.x += (Math.random() - 0.5) * this.camShake;
-      _camGoalPos.y += (Math.random() - 0.5) * this.camShake * 0.65;
-    }
-
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 9, dt);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camGoalPos.y, 9, dt);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camGoalPos.z, 9, dt);
-    this.camera.lookAt(_camGoalTarget);
+    this.updateShoulderCamera(dt);
+    this.updateAimPoint();
 
     // Animate target drones
     const tNow = performance.now() * 0.002;
@@ -2890,6 +2910,106 @@ export class ShooterSceneManager {
     }
   }
 
+  /** Camera sits behind the right shoulder and looks exactly where yaw/pitch say, so the crosshair never drifts */
+  private updateShoulderCamera(dt: number): void {
+    const armed = this.weaponClass === 'firearm';
+    const aiming = armed && this.virtualAim;
+    const dist = aiming ? (this.weaponId === 'sniper' ? 2.1 : 2.6) : armed ? 3.7 : 4.3;
+    this.camDistance = THREE.MathUtils.damp(this.camDistance, dist, 10, dt);
+    const halfWidth = this.camDistance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect;
+    const shoulder = armed ? THREE.MathUtils.clamp(halfWidth * 0.55, 0.4, 0.75) : 0;
+    this.camShoulder = THREE.MathUtils.damp(this.camShoulder, shoulder, 10, dt);
+
+    const height = this.virtualCrawl ? 0.85 : this.virtualCrouch ? 1.38 : 1.74;
+    _camGoalTarget.set(this.playerPos.x, this.playerPos.y + height, this.playerPos.z);
+    if (!this.camPivotReady) {
+      this.camPivot.copy(_camGoalTarget);
+      this.camPivotReady = true;
+    }
+    this.camPivot.x = THREE.MathUtils.damp(this.camPivot.x, _camGoalTarget.x, 20, dt);
+    this.camPivot.y = THREE.MathUtils.damp(this.camPivot.y, _camGoalTarget.y, 10, dt);
+    this.camPivot.z = THREE.MathUtils.damp(this.camPivot.z, _camGoalTarget.z, 20, dt);
+
+    const look = this.getLookDirection(_camLook);
+    _camGoalPos
+      .copy(this.camPivot)
+      .addScaledVector(look, -this.camDistance);
+    _camGoalPos.x += Math.cos(this.camOrbitYaw) * this.camShoulder;
+    _camGoalPos.z -= Math.sin(this.camOrbitYaw) * this.camShoulder;
+    _camGoalPos.y = Math.max(0.35, _camGoalPos.y);
+
+    // The sniper looks through its scope: the lens moves to the eye and the body steps out of the way
+    const scoped = aiming && this.weaponId === 'sniper' && this.reloadTimer <= 0 && this.weaponSwapTimer <= 0 && !this.gunStowed;
+    if (this.charWrapper) this.charWrapper.visible = !scoped;
+    if (scoped) _camGoalPos.copy(this.camPivot).addScaledVector(look, 0.3);
+
+    this.camera.position.copy(_camGoalPos);
+    if (this.camShake > 0) {
+      this.camShake = Math.max(0, this.camShake - dt * 1.4);
+      this.camera.position.x += (Math.random() - 0.5) * this.camShake * 0.35;
+      this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.25;
+    }
+    this.camera.lookAt(_camGoalTarget.copy(this.camera.position).add(look));
+    this.camera.updateMatrixWorld();
+  }
+
+  private getLookDirection(out: THREE.Vector3): THREE.Vector3 {
+    const pitch = this.camOrbitPitch - 0.12;
+    return out.set(
+      -Math.sin(this.camOrbitYaw) * Math.cos(pitch),
+      -Math.sin(pitch),
+      -Math.cos(this.camOrbitYaw) * Math.cos(pitch),
+    );
+  }
+
+  /** What the screen centre is on: a target, the ground, or a far point */
+  private updateAimPoint(): void {
+    const look = this.getLookDirection(_camLook);
+    const origin = this.camera.position;
+    // Ignore everything between the lens and the player
+    const near = Math.max(0, _vecA.copy(this.camPivot).sub(origin).dot(look)) + 0.6;
+    let t = 40;
+    if (look.y < -0.01) t = Math.min(t, (origin.y - 0.05) / -look.y);
+    let onTarget = false;
+    for (const target of this.targets) {
+      if (!target.alive) continue;
+      _vecA.copy(target.group.position);
+      _vecA.y += 1.45;
+      const along = _vecA.sub(origin).dot(look);
+      if (along <= near || along >= t) continue;
+      _vecB.copy(target.group.position);
+      _vecB.y += 1.45;
+      _vecC.copy(origin).addScaledVector(look, along);
+      if (_vecC.distanceTo(_vecB) < target.radius) {
+        t = along;
+        onTarget = true;
+      }
+    }
+    this.aimPoint.copy(origin).addScaledVector(look, Math.max(t, near + 1.2));
+    if (this.playHud.onTarget !== onTarget) {
+      this.playHud.onTarget = onTarget;
+      this.emitState();
+    }
+  }
+
+  /** Twist the hips toward the movement direction and counter-twist the spine */
+  private applyLegYaw(dt: number): void {
+    let target = this.legYawTarget;
+    if (this.mode !== 'play' || this.isDeadState || this.gunStowed || this.actionLockTimer > 0) target = 0;
+    this.legYaw = THREE.MathUtils.damp(this.legYaw, target, 12, dt);
+    if (Math.abs(this.legYaw) < 0.01 || !this.charModel) return;
+    const hips = this.charModel.getObjectByName('mixamorigHips');
+    const spine = this.charModel.getObjectByName('mixamorigSpine');
+    if (!hips || !spine) return;
+    for (const [bone, angle] of [[hips, this.legYaw], [spine, -this.legYaw]] as const) {
+      this.legBones.push({ bone, saved: bone.quaternion.clone() });
+      bone.parent!.updateWorldMatrix(true, false);
+      bone.parent!.getWorldQuaternion(_parentQ);
+      _twistQ.setFromAxisAngle(_up, angle);
+      bone.quaternion.premultiply(_parentQ).premultiply(_twistQ).premultiply(_parentQ.invert());
+    }
+  }
+
   private readonly tick = (): void => {
     if (this.disposed) return;
 
@@ -2901,12 +3021,15 @@ export class ShooterSceneManager {
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
 
     // Animation Mixer update
+    for (let i = this.legBones.length - 1; i >= 0; i--) this.legBones[i].bone.quaternion.copy(this.legBones[i].saved);
+    this.legBones.length = 0;
     if (this.mixer && this.isPlaying) {
       this.mixer.update(dt);
     }
 
     if (this.mode === 'play') this.updatePlayMode(dt);
     this.syncGunStow();
+    this.applyLegYaw(dt);
 
     // Exact live weapon-to-hand solver + LeftHandIK + natural finger grip (runs after mixer.update in BOTH Play & Studio!)
     if (this.weaponRig && this.activePreset === 'desert_warrior') {
@@ -2953,16 +3076,22 @@ export class ShooterSceneManager {
       this.holdAim = THREE.MathUtils.damp(this.holdAim, this.isAimingWeapon() && !inReload ? 1 : 0, 14, dt);
 
       if (holding && this.weaponHold) {
-        _forward
-          .set(Math.sin(this.playerYaw), this.virtualCrawl ? -0.04 : -0.4, Math.cos(this.playerYaw))
-          .normalize()
-          .lerp(
-            _aimDir
-              .set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw))
-              .normalize(),
-            this.holdAim,
-          )
-          .normalize();
+        const sprinting = this.playHud.isSprinting && !this.isAimingWeapon() && Math.hypot(this.playerVel.x, this.playerVel.z) > 5.4;
+        if (sprinting) {
+          _forward.set(Math.sin(this.playerYaw), -0.4, Math.cos(this.playerYaw)).normalize();
+        } else {
+          // From the gun's own position toward the point under the crosshair
+          const shoulderY = this.virtualCrawl ? 0.35 : this.virtualCrouch ? 1.0 : 1.36;
+          _forward.set(
+            this.playerPos.x - Math.cos(this.playerYaw) * 0.12,
+            this.playerPos.y + shoulderY,
+            this.playerPos.z + Math.sin(this.playerYaw) * 0.12,
+          );
+          _forward.subVectors(this.aimPoint, _forward).normalize();
+          // Hip carry rides a touch low; aiming is dead on
+          _forward.y = THREE.MathUtils.clamp(_forward.y - 0.05 * (1 - this.holdAim), this.virtualCrawl ? -0.15 : -0.6, 0.6);
+          _forward.normalize();
+        }
         const rig = this.weaponRig;
         this.weaponHold.update(
           { placeGun: rig.placeFirearm, getSupportPos: rig.getActiveSupportHandWorldPos },
@@ -3155,8 +3284,17 @@ export class ShooterSceneManager {
     }
   };
 
-  private readonly onPointerDown = (e: PointerEvent): void => {
+  /** Turn the view by a drag in screen pixels; slower while zoomed */
+  public lookBy(dx: number, dy: number): void {
     if (this.mode !== 'play') return;
+    const scale = this.virtualAim ? (this.weaponId === 'sniper' ? 0.35 : 0.6) : 1;
+    this.camOrbitYaw -= dx * 0.0055 * scale;
+    this.camOrbitPitch = THREE.MathUtils.clamp(this.camOrbitPitch + dy * 0.004 * scale, -0.3, 0.72);
+  }
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (this.mode !== 'play' || this.lookPointerId !== null) return;
+    this.lookPointerId = e.pointerId;
     this.pointerDown = true;
     this.pointerMoved = false;
     this.lastPointerX = e.clientX;
@@ -3164,20 +3302,22 @@ export class ShooterSceneManager {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (this.mode !== 'play' || !this.pointerDown) return;
+    if (this.mode !== 'play' || !this.pointerDown || e.pointerId !== this.lookPointerId) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.pointerMoved = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    this.camOrbitYaw -= dx * 0.0055;
-    this.camOrbitPitch = THREE.MathUtils.clamp(this.camOrbitPitch + dy * 0.004, -0.1, 0.72);
+    this.lookBy(dx, dy);
   };
 
-  private readonly onPointerUp = (): void => {
-    if (this.mode === 'play' && this.pointerDown && !this.pointerMoved) {
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.lookPointerId) return;
+    // A finger tap only looks around; shooting by click is for the mouse
+    if (e.type === 'pointerup' && e.pointerType === 'mouse' && this.mode === 'play' && !this.pointerMoved) {
       this.triggerShoot();
     }
+    this.lookPointerId = null;
     this.pointerDown = false;
   };
 
@@ -3198,6 +3338,7 @@ export class ShooterSceneManager {
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
     dom.addEventListener('webglcontextlost', this.onContextLost);
     dom.addEventListener('webglcontextrestored', this.onContextRestored);
   }
@@ -3254,6 +3395,7 @@ export class ShooterSceneManager {
     dom.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     dom.removeEventListener('webglcontextlost', this.onContextLost);
     dom.removeEventListener('webglcontextrestored', this.onContextRestored);
 

@@ -24,6 +24,13 @@ export default function App() {
   const [auditOpen, setAuditOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
+  // Status messages step aside on their own; errors stay until dismissed
+  useEffect(() => {
+    if (!snapshot?.lastNotice || snapshot.lastError) return;
+    const timer = window.setTimeout(() => managerRef.current?.clearMessages(), 4000);
+    return () => window.clearTimeout(timer);
+  }, [snapshot?.lastNotice, snapshot?.lastError]);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -251,10 +258,26 @@ export default function App() {
       {/* Play Mode Center Reticle & Compact Score/Ammo Readout */}
       {snapshot?.mode === 'play' && (
         <>
+          {snapshot.playHud.isAiming && snapshot.weaponId === 'sniper' && !snapshot.playHud.reloading && (
+            <div
+              className="fixed inset-0 pointer-events-none z-10"
+              style={{
+                background:
+                  'radial-gradient(circle at center, transparent 0, transparent 44vmin, rgba(0,0,0,0.96) 45vmin)',
+              }}
+            >
+              <div className="absolute left-1/2 top-1/2 w-[88vmin] h-px -translate-x-1/2 bg-black/80" />
+              <div className="absolute left-1/2 top-1/2 h-[88vmin] w-px -translate-y-1/2 bg-black/80" />
+            </div>
+          )}
           <div className="fixed inset-0 flex items-center justify-center pointer-events-none z-10">
             <Crosshair
               className={`w-7 h-7 transition-transform duration-75 ${
-                snapshot.playHud.hitFlash ? 'text-amber-400 scale-125' : 'text-white/75 scale-100'
+                snapshot.playHud.hitFlash
+                  ? 'text-amber-400 scale-125'
+                  : snapshot.playHud.onTarget
+                    ? 'text-red-500 scale-100'
+                    : 'text-white/90 scale-100'
               }`}
             />
           </div>
@@ -337,6 +360,7 @@ export default function App() {
               onCombo={() => managerRef.current?.triggerCombo()}
               onAim={(a) => managerRef.current?.setVirtualAim(a)}
               onFireHold={(a) => managerRef.current?.setVirtualFireHold(a)}
+              onLook={(dx, dy) => managerRef.current?.lookBy(dx, dy)}
               onReload={() => managerRef.current?.triggerReload()}
               onSwitchWeapon={() => managerRef.current?.switchWeaponClass()}
             />
