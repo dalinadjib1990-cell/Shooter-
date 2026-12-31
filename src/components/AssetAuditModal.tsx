@@ -88,13 +88,13 @@ export const AssetAuditModal: React.FC<AssetAuditModalProps> = ({ open, onClose,
               </div>
 
               <div>
-                <h3 className="text-xs font-bold text-white mb-2">التصنيف الأساسي للأصول (7 مجموعات منفصلة)</h3>
+                <h3 className="text-xs font-bold text-white mb-2">التصنيف المفصّل للأصول (بعد إزالة التكرار من الفهرس فقط)</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {ASSET_AUDIT_SUMMARY.groups.map((g) => (
                     <div key={g.id} className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-3">
                       <div className="text-[11px] font-semibold text-white">{g.titleAr}</div>
                       <div className="text-left shrink-0 tabular-nums">
-                        <div className="text-[11px] font-bold text-amber-300">{g.unique} فريد / {g.total}</div>
+                        <div className="text-[11px] font-bold text-amber-300">{g.unique} فريد · <span className="text-emerald-300">{g.ready} محقق</span></div>
                         <div className="text-[10px] text-slate-400">{g.mb} MB</div>
                       </div>
                     </div>

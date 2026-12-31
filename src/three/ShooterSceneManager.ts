@@ -2424,9 +2424,29 @@ export class ShooterSceneManager {
       this.playHud.sectorPrimaryObjAr = undefined;
       this.playHud.sectorSideObjAr = undefined;
       this.vfx.clearBulletHoles();
-      this.sectorPropsGroup.visible = false;
-      this.missionCoverColliders = buildMissionCoverMeshes(spec.missionCovers, this.missionCoverGroup);
+      if (spec.worldId === 'abandoned_city' || spec.worldId === 'battlefield') {
+        // Real GLB vehicles, barriers & crates are already placed — register cover nodes WITHOUT duplicate grey boxes!
+        this.missionCoverColliders = [];
+      } else {
+        this.missionCoverColliders = buildMissionCoverMeshes(spec.missionCovers, this.missionCoverGroup);
+      }
       this.rebuildCoverNodes(spec.missionCovers);
+
+      if (worldRes.barrels && worldRes.barrels.length > 0) {
+        this.sectorPropsGroup.visible = true;
+        for (const b of worldRes.barrels) {
+          const mesh = buildFuelBarrelMesh(b.x, b.z);
+          this.sectorPropsGroup.add(mesh);
+          this.fuelBarrels.push({
+            group: mesh,
+            pos: new THREE.Vector3(b.x, 0.48, b.z),
+            hp: 32,
+            exploded: false,
+          });
+        }
+      } else {
+        this.sectorPropsGroup.visible = false;
+      }
 
       // Place player cleanly at lane entry & auto-arm primary rifle for Cover Fire combat
       this.isDeadState = false;
