@@ -194,6 +194,8 @@ export class ShooterSceneManager {
   private readonly _groundRayOrigin = new THREE.Vector3();
   private readonly _downDir = new THREE.Vector3(0, -1, 0);
   private readonly _groundRaycaster = new THREE.Raycaster();
+  private floorMeshes: THREE.Object3D[] = [];
+  private assistUpdateTimer = 0;
   private readonly _wallPtScratch = new THREE.Vector3();
   private smoothFootGroundOffset = 0;
   private currentGroundY = 0;
@@ -548,11 +550,11 @@ export class ShooterSceneManager {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.35 : 2),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.0 : 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    this.maxAnisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.isMobileDevice ? 4 : 8);
+    this.maxAnisotropy = Math.min(this.renderer.capabilities.getMaxAnisotropy(), this.isMobileDevice ? 2 : 8);
     this.worldManager.setRenderer(this.renderer);
     this.worldManager.setMobile(this.isMobileDevice);
 
@@ -604,7 +606,7 @@ export class ShooterSceneManager {
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
     keyLight.position.set(4.5, 7.5, 5.2);
     keyLight.castShadow = !this.isSoftwareGl;
-    const shadowRes = this.isMobileDevice ? 1024 : 2048;
+    const shadowRes = this.isMobileDevice ? 512 : 2048;
     keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 30;
@@ -2673,7 +2675,7 @@ export class ShooterSceneManager {
     this.keyLight.color.setHex(0xffd494);
     this.keyLight.intensity = 2.68;
     this.keyLight.position.set(11.5, 14.5, -8.5);
-    const sd = this.isMobileDevice ? 14 : 24;
+    const sd = this.isMobileDevice ? 12 : 24;
     this.keyLight.shadow.camera.left = -sd;
     this.keyLight.shadow.camera.right = sd;
     this.keyLight.shadow.camera.top = sd;
@@ -2684,12 +2686,17 @@ export class ShooterSceneManager {
 
   private refreshDustPoints(): void {
     let found: THREE.Points | null = null;
+    const floors: THREE.Object3D[] = [];
     this.customWorldGroup.traverse((obj) => {
       if (!found && (obj as THREE.Points).isPoints && obj.userData?.isBattlefieldDust) {
         found = obj as THREE.Points;
       }
+      if ((obj as THREE.Mesh).isMesh && obj.userData?.isGroundFloor === true) {
+        floors.push(obj);
+      }
     });
     this.dustPoints = found;
+    this.floorMeshes = floors;
   }
 
   private getGroundHeightAt(x: number, z: number): number {
@@ -2716,19 +2723,19 @@ export class ShooterSceneManager {
    */
   private getGroundHeightWithRaycast(x: number, z: number, refY: number): number {
     let bestY = this.getGroundHeightAt(x, z);
-    const activeFloorGroup = this.customWorldGroup;
+    // In abandoned_city all walkable roads, raised sidewalks, platforms & ramps are in elevatedSurfaces (O(6) math, zero raycast cost!)
+    if (this.activeWorldId === 'abandoned_city' || this.floorMeshes.length === 0) {
+      return bestY;
+    }
     this._groundRayOrigin.set(x, refY + 1.8, z);
     this._groundRaycaster.set(this._groundRayOrigin, this._downDir);
     this._groundRaycaster.near = 0.05;
     this._groundRaycaster.far = 3.6;
-    const hits = this._groundRaycaster.intersectObject(activeFloorGroup, true);
+    const hits = this._groundRaycaster.intersectObjects(this.floorMeshes, false);
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       const obj = h.object as THREE.Mesh;
       if (!obj.isMesh || !obj.visible) continue;
-      // Only raycast true walkable floor meshes — never rubble, vehicles, debris, curbs, or cover props.
-      const isMarkedFloor = obj.userData?.isGroundFloor === true;
-      if (!isMarkedFloor) continue;
       if (h.point.y <= refY + 0.35 && h.point.y >= refY - 1.2 && h.point.y > bestY) {
         bestY = h.point.y;
         break;
@@ -3401,7 +3408,7 @@ export class ShooterSceneManager {
    * Both weapon muzzle LookAt/IK and bullet firing rays aim strictly at this exact point!
    */
   private computeCameraAimPoint(out: THREE.Vector3): THREE.Vector3 {
-    this.camera.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(false);
     this.raycaster.setFromCamera(this._screenCenter, this.camera);
     const camOrigin = this.raycaster.ray.origin;
     const camDir = this.raycaster.ray.direction;
@@ -5606,8 +5613,12 @@ export class ShooterSceneManager {
     }
     this.playHud.heroFsmState = this.heroFsm.state;
 
-    // Update Smart Target Assist (soft acquisition cone + wall-occlusion check, zero auto-fire)
-    this.updateTargetAssist();
+    // Update Smart Target Assist at ~12.5Hz (soft acquisition cone + wall-occlusion check, zero auto-fire)
+    this.assistUpdateTimer += dt;
+    if (this.assistUpdateTimer >= 0.08) {
+      this.assistUpdateTimer = 0;
+      this.updateTargetAssist();
+    }
 
     // Subtle Aim-Assist camera nudge (ONLY inside tight 0.14 cone while holding ADS & not dragging — feels fair & manual!)
     if (
@@ -5838,10 +5849,8 @@ export class ShooterSceneManager {
     this.hudSyncTimer += dt;
     const syncRate =
       this.pointerDown || this.virtualAim || this.virtualFireHold
-        ? 0.05
-        : this.playHud.lockedTarget
-          ? 0.09
-          : 0.16;
+        ? 0.12
+        : 0.24;
     if (this.hudSyncTimer > syncRate) {
       this.hudSyncTimer = 0;
       this.emitState();
@@ -6074,7 +6083,7 @@ export class ShooterSceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.35 : 2),
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.isMobileDevice ? 1.0 : 2),
     );
     this.renderer.setSize(width, height);
   };

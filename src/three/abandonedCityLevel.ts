@@ -604,7 +604,8 @@ function placeNormalizedModel(
   isMobile: boolean,
 ): number {
   const inst = proto.clone(true);
-  const wantShadow = def.castShadow !== false && !isMobile ? true : def.castShadow === true && def.targetHeight >= 1.0;
+  const wantShadow = !isMobile && def.castShadow !== false;
+  const wantReceive = !isMobile || def.targetHeight >= 4.0;
 
   inst.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -615,7 +616,7 @@ function placeNormalizedModel(
       m.material = prepareRealAssetMaterial(m.material, def.weatherUntexturedPaint);
     }
     m.castShadow = wantShadow;
-    m.receiveShadow = true;
+    m.receiveShadow = wantReceive;
     m.frustumCulled = true;
   });
 
@@ -741,6 +742,7 @@ export async function buildAbandonedCityLevel(
 
   // 1) Load real PBR textures (AmbientCG Road001, PavingStones150, Concrete012, Bricks066, Ground037,
   //    Textures_Barricade_30mo, and Valle Morta masonry/rubble/rust/gravel maps!)
+  const skipMob = async () => null as THREE.Texture | null;
   const [
     roadCol,
     roadNrm,
@@ -777,35 +779,35 @@ export async function buildAbandonedCityLevel(
   ] = await Promise.all([
     deps.loadTilingTexture(`${tex}/road_col.jpg`, 2, maxAnisotropy, true),
     deps.loadTilingTexture(`${tex}/road_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/road_rgh.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/road_rgh.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/paving_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/paving_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/paving_rgh.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/paving_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/paving_rgh.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/curb_concrete_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/curb_concrete_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/curb_concrete_rgh.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/curb_concrete_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/curb_concrete_rgh.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/earth_col.jpg`, 14, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/earth_nrm.jpg`, 14, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/earth_nrm.jpg`, 14, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/gravel_road_col.jpg`, 6, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/gravel_road_nrm.jpg`, 6, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/gravel_road_nrm.jpg`, 6, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/rubble_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/rubble_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/rubble_nrm.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/bricks_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/bricks_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/bricks_rgh.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/bricks_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/bricks_rgh.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/bricks_dark_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/bricks_dark_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/bricks_dark_nrm.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/stone_masonry_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/stone_masonry_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/stone_masonry_arh.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/stone_masonry_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/stone_masonry_arh.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/plaster_damaged_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/plaster_damaged_nrm.jpg`, 2, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/plaster_damaged_nrm.jpg`, 2, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/rust_metal_col.jpg`, 1, maxAnisotropy, true),
-    deps.loadTilingTexture(`${tex}/rust_metal_nrm.jpg`, 1, maxAnisotropy, false),
-    deps.loadTilingTexture(`${tex}/rust_metal_arh.jpg`, 1, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/rust_metal_nrm.jpg`, 1, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${tex}/rust_metal_arh.jpg`, 1, maxAnisotropy, false),
     deps.loadTilingTexture(`${barTex}/albedo.jpg`, 1, maxAnisotropy, true),
     deps.loadTilingTexture(`${barTex}/normal.jpg`, 1, maxAnisotropy, false),
-    deps.loadTilingTexture(`${barTex}/roughness.jpg`, 1, maxAnisotropy, false),
+    isMobile ? skipMob() : deps.loadTilingTexture(`${barTex}/roughness.jpg`, 1, maxAnisotropy, false),
     deps.loadTilingTexture(`${tex}/grass_ground_col.jpg`, 2, maxAnisotropy, true),
   ]);
 
@@ -1108,7 +1110,7 @@ export async function buildAbandonedCityLevel(
   });
   curbInst.instanceMatrix.needsUpdate = true;
   curbInst.computeBoundingSphere();
-  curbInst.receiveShadow = true;
+  curbInst.receiveShadow = !isMobile;
   curbInst.userData.proceduralWorldProp = true;
   targetGroup.add(curbInst);
   instancedObjects += curbPositions.length;
@@ -1145,7 +1147,7 @@ export async function buildAbandonedCityLevel(
   instancedObjects += 22;
 
   // 3d. Concrete destruction rubble chunks pushed cleanly to curbs/sidewalks (clear center avenue!)
-  const rubCount = isMobile ? 42 : 70;
+  const rubCount = isMobile ? 24 : 70;
   const rubInst = new THREE.InstancedMesh(
     new THREE.DodecahedronGeometry(0.22, 0),
     new THREE.MeshStandardMaterial({
@@ -1168,13 +1170,13 @@ export async function buildAbandonedCityLevel(
   }
   rubInst.instanceMatrix.needsUpdate = true;
   rubInst.computeBoundingSphere();
-  rubInst.receiveShadow = true;
+  rubInst.receiveShadow = !isMobile;
   rubInst.userData.proceduralWorldProp = true;
   targetGroup.add(rubInst);
   instancedObjects += rubCount;
 
   // 3e. Loose fallen dark bricks scattered neatly along eroded walls & ruins
-  const brickCount = isMobile ? 28 : 52;
+  const brickCount = isMobile ? 16 : 52;
   const brickInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.26, 0.12, 0.16),
     new THREE.MeshStandardMaterial({
@@ -1200,7 +1202,7 @@ export async function buildAbandonedCityLevel(
   instancedObjects += brickCount;
 
   // 3f. Small low dry weed tufts strictly along OUTER sidewalk/wall edges (never near camera!)
-  const grassCount = isMobile ? 18 : 30;
+  const grassCount = isMobile ? 10 : 30;
   const tuftInst = new THREE.InstancedMesh(
     new THREE.ConeGeometry(0.11, 0.22, 4),
     new THREE.MeshStandardMaterial({
@@ -1298,7 +1300,7 @@ export async function buildAbandonedCityLevel(
   }
 
   // 6) Subtle airborne desert-city dust motes (1 draw call!)
-  const dustCount = isMobile ? 85 : 145;
+  const dustCount = isMobile ? 40 : 145;
   const dPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dPos[i * 3] = (rand() - 0.5) * 40;
@@ -1321,26 +1323,42 @@ export async function buildAbandonedCityLevel(
   dustPts.userData.isBattlefieldDust = true;
   targetGroup.add(dustPts);
 
-  // 7) STAGE 2: Stream far real damaged apartments, trees, cliffs & mountains WITHOUT blocking entry!
+  // 7) STAGE 2: Stream far real damaged apartments, cliffs & mountains WITHOUT blocking entry or stuttering mobile!
   const sessionToken = targetGroup.uuid;
   targetGroup.userData.abandonedCityToken = sessionToken;
-  const uniqueDeferredUrls = Array.from(new Set(DEFERRED_PLACEMENTS.map((p) => p.url)));
-  void Promise.allSettled(uniqueDeferredUrls.map((u) => deps.loadGlbPrototype(u))).then((defResults) => {
+  const deferredList = isMobile
+    ? DEFERRED_PLACEMENTS.filter(
+        (d) =>
+          !d.url.includes('old-oak-tree') &&
+          !d.url.includes('italian-cypress-tree') &&
+          d.z > -20,
+      )
+    : DEFERRED_PLACEMENTS;
+  const uniqueDeferredUrls = Array.from(new Set(deferredList.map((p) => p.url)));
+  const startDeferred = () => {
     if (targetGroup.userData.abandonedCityToken !== sessionToken || !targetGroup.parent) return;
-    defResults.forEach((res, idx) => {
-      const url = uniqueDeferredUrls[idx];
-      if (res.status === 'rejected') {
-        const reason = res.reason instanceof Error ? res.reason.message : String(res.reason);
-        console.error(`[AbandonedCity] Deferred asset FAILED: ${url} -> ${reason}`);
+    void Promise.allSettled(uniqueDeferredUrls.map((u) => deps.loadGlbPrototype(u))).then((defResults) => {
+      if (targetGroup.userData.abandonedCityToken !== sessionToken || !targetGroup.parent) return;
+      defResults.forEach((res, idx) => {
+        const url = uniqueDeferredUrls[idx];
+        if (res.status === 'rejected') {
+          const reason = res.reason instanceof Error ? res.reason.message : String(res.reason);
+          console.error(`[AbandonedCity] Deferred asset FAILED: ${url} -> ${reason}`);
+        }
+      });
+      for (const def of deferredList) {
+        const proto = deps.glbCache.get(def.url);
+        if (!proto) continue;
+        placeNormalizedModel(proto, def, targetGroup, colliders, isMobile);
+        deferredModels++;
       }
     });
-    for (const def of DEFERRED_PLACEMENTS) {
-      const proto = deps.glbCache.get(def.url);
-      if (!proto) continue;
-      placeNormalizedModel(proto, def, targetGroup, colliders, isMobile);
-      deferredModels++;
-    }
-  });
+  };
+  if (isMobile && typeof window !== 'undefined') {
+    window.setTimeout(startDeferred, 1400);
+  } else {
+    startDeferred();
+  }
 
   if (failed.length > 0) {
     console.warn(`[AbandonedCity] Loaded ${loaded.length}, FAILED ${failed.length}:`, failed);

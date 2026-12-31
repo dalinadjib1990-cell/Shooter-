@@ -117,8 +117,8 @@ export class WorldManager {
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
-        m.castShadow = true;
-        m.receiveShadow = true;
+        m.castShadow = !this.isMobile;
+        m.receiveShadow = !this.isMobile;
       }
     });
     this.glbCache.set(url, root);
