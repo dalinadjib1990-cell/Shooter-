@@ -380,3 +380,56 @@ export function buildCombatGuardWalkClip(
   return new THREE.AnimationClip('combat_walk', dur, tracks);
 }
 
+/**
+ * Generates an armed crouch / cover-hide clip by blending:
+ *   - Lower body & grounded crouched hip height strictly from `crouchClip` (crouch_idle or walk_crouch_right)
+ *   - Two-handed weapon-ready upper body, arms, hands, and trigger grip from `rifleHoldClip` (rifle_fire!)
+ * Prevents the unarmed crouch clip from dropping the rifle behind the player's hip or vanishing behind the torso!
+ */
+export function buildArmedCrouchClip(
+  name: string,
+  crouchClip: THREE.AnimationClip,
+  rifleHoldClip: THREE.AnimationClip,
+  leanForwardRad = 0.08,
+): THREE.AnimationClip {
+  const tracks: THREE.KeyframeTrack[] = [];
+  const dur = crouchClip.duration;
+
+  for (const tr of crouchClip.tracks) {
+    const bone = tr.name.split('.')[0];
+    if (!UPPER_BODY_BONE_RE.test(bone)) {
+      tracks.push(tr.clone());
+    }
+  }
+
+  const sampleTimes = [0, dur * 0.25, dur * 0.5, dur * 0.75, dur];
+  const leanFwd = new THREE.Quaternion().setFromEuler(new THREE.Euler(leanForwardRad, 0, 0));
+  const headCounter = new THREE.Quaternion().setFromEuler(new THREE.Euler(-leanForwardRad * 0.8, 0, 0));
+  const tmpQ = new THREE.Quaternion();
+  const breathQ = new THREE.Quaternion();
+  const breathE = new THREE.Euler();
+
+  for (const tr of rifleHoldClip.tracks) {
+    if (!(tr instanceof THREE.QuaternionKeyframeTrack)) continue;
+    const bone = tr.name.split('.')[0];
+    if (!UPPER_BODY_BONE_RE.test(bone)) continue;
+    if (!tr.values || tr.values.length < 4) continue;
+
+    const vals: number[] = [];
+    for (let i = 0; i < sampleTimes.length; i++) {
+      const phase = (i / (sampleTimes.length - 1)) * Math.PI * 2;
+      tmpQ.set(tr.values[0], tr.values[1], tr.values[2], tr.values[3]);
+      if (bone === 'mixamorigSpine') {
+        breathE.set(Math.sin(phase) * 0.015, 0, 0);
+        breathQ.setFromEuler(breathE);
+        tmpQ.multiply(leanFwd).multiply(breathQ);
+      } else if (bone === 'mixamorigHead') {
+        tmpQ.multiply(headCounter);
+      }
+      vals.push(tmpQ.x, tmpQ.y, tmpQ.z, tmpQ.w);
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(tr.name, sampleTimes, vals));
+  }
+
+  return new THREE.AnimationClip(name, dur, tracks);
+}

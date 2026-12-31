@@ -615,13 +615,13 @@ export function attachDesertWarriorWeapons(
     // Convert desired world rotation into RightHand local space
     _desiredLocalQuat.copy(_parentWorldQuat).invert().multiply(_desiredWorldQuat);
 
-    // Safety clamp so gun never flips across the chest/neck (max 56 deg from natural grip)
+    // Safety clamp so gun never flips across the chest/neck (max ~33 deg from natural two-handed grip)
     _baseWorldQuat.copy(_parentWorldQuat).multiply(firearmBaseQuat);
     const angleDiff = _baseWorldQuat.angleTo(_desiredWorldQuat);
-    const clampedWeight = angleDiff > 0.98 ? w * (0.98 / angleDiff) : w;
+    const clampedWeight = angleDiff > 0.58 ? w * (0.58 / angleDiff) : w;
 
     _baseQuat.copy(firearmBaseQuat).slerp(_desiredLocalQuat, clampedWeight);
-    firearmHandPivot.quaternion.slerp(_baseQuat, 0.45);
+    firearmHandPivot.quaternion.slerp(_baseQuat, 0.36);
   };
 
   const alignWeaponToBothHands = (weight: number): void => {

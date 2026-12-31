@@ -37,6 +37,8 @@ interface CityPlacement {
   z: number;
   rotY: number;
   targetHeight: number;
+  /** Safety cap on horizontal X/Z span (meters) so flat/wide models like ivy or ridges NEVER balloon across the street! */
+  maxFootprint?: number;
   collide?: boolean;
   colliderShrink?: number;
   castShadow?: boolean;
@@ -467,33 +469,33 @@ const DEFERRED_PLACEMENTS: CityPlacement[] = [
   { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -15.5, z: -24.5, rotY: 0.3, targetHeight: 13.5, castShadow: false },
   { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 16.0, z: -23.5, rotY: -0.35, targetHeight: 13.0, castShadow: false },
 
-  // Overgrown ivy & dry weeds along cracked sidewalks & ruined facades
-  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: -10.8, z: -11.4, rotY: 1.57, targetHeight: 3.3, castShadow: false },
-  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: 10.6, z: -1.2, rotY: -1.57, targetHeight: 3.4, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -7.6, z: -6.8, rotY: 0.4, targetHeight: 1.28, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: 7.7, z: 7.4, rotY: 1.8, targetHeight: 1.38, castShadow: false },
-  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -7.8, z: 15.8, rotY: 2.4, targetHeight: 1.25, castShadow: false },
+  // Subtle dry weed clumps strictly along sidewalk outer edges (removed giant 43m creeping-ivy carpet!)
+  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: -10.8, z: -11.4, rotY: 1.57, targetHeight: 0.42, maxFootprint: 3.4, castShadow: false },
+  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: 10.6, z: -1.2, rotY: -1.57, targetHeight: 0.42, maxFootprint: 3.4, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -9.2, z: -6.8, rotY: 0.4, targetHeight: 1.15, maxFootprint: 1.8, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: 9.2, z: 7.4, rotY: 1.8, targetHeight: 1.2, maxFootprint: 1.8, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -9.4, z: 15.8, rotY: 2.4, targetHeight: 1.1, maxFootprint: 1.8, castShadow: false },
 
-  // Weathered boulders along broken alley flanks
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -13.0, z: -0.8, rotY: 0.6, targetHeight: 1.55, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 12.6, z: 10.8, rotY: 2.1, targetHeight: 1.6, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -10.8, z: 23.2, rotY: 1.3, targetHeight: 1.95, collide: false },
-  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 9.2, z: -16.2, rotY: 0.9, targetHeight: 1.4, collide: false },
+  // Weathered boulders along broken alley flanks (strictly outside spawn & camera corridor!)
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -13.0, z: -0.8, rotY: 0.6, targetHeight: 1.5, maxFootprint: 3.2, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 12.6, z: 10.8, rotY: 2.1, targetHeight: 1.55, maxFootprint: 3.2, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -11.4, z: 23.2, rotY: 1.3, targetHeight: 1.8, maxFootprint: 3.6, collide: false },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 11.2, z: -15.8, rotY: 0.9, targetHeight: 1.3, maxFootprint: 2.8, collide: false },
 
-  // Real imported trees + dead/twisted trees
-  { url: `${AC_BASE}/nature/old-oak-tree.glb`, x: -13.2, z: -5.8, rotY: 0.7, targetHeight: 7.8, castShadow: false, lodHideDist: 68, lodProxyColor: 0x3f3c2d },
-  { url: `${AC_BASE}/nature/italian-cypress-tree.glb`, x: 12.2, z: -7.8, rotY: 2.1, targetHeight: 9.2, castShadow: false, lodHideDist: 68, lodProxyColor: 0x31382a },
-  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -16.0, z: 22.8, rotY: 1.4, targetHeight: 7.8, castShadow: false, lodHideDist: 64, lodProxyColor: 0x4b3f33 },
-  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 16.5, z: 13.5, rotY: 0.5, targetHeight: 8.4, castShadow: false, lodHideDist: 68, lodProxyColor: 0x483c2f },
+  // Real imported trees + dead/twisted trees placed well BEHIND sidewalks (zero camera occlusion!)
+  { url: `${AC_BASE}/nature/old-oak-tree.glb`, x: -16.8, z: -5.8, rotY: 0.7, targetHeight: 7.2, maxFootprint: 7.0, castShadow: false, lodHideDist: 68, lodProxyColor: 0x3f3c2d },
+  { url: `${AC_BASE}/nature/italian-cypress-tree.glb`, x: 14.8, z: -7.8, rotY: 2.1, targetHeight: 8.6, maxFootprint: 4.0, castShadow: false, lodHideDist: 68, lodProxyColor: 0x31382a },
+  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -17.5, z: 22.8, rotY: 1.4, targetHeight: 7.6, maxFootprint: 6.5, castShadow: false, lodHideDist: 64, lodProxyColor: 0x4b3f33 },
+  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 17.8, z: 13.5, rotY: 0.5, targetHeight: 8.2, maxFootprint: 6.5, castShadow: false, lodHideDist: 68, lodProxyColor: 0x483c2f },
 
-  // Real cliff faces & distant mountain ridges/peaks framing the horizon!
-  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: -30.0, z: 42.0, rotY: 0.42, targetHeight: 18.0, castShadow: false },
-  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: 30.0, z: 44.0, rotY: -0.46, targetHeight: 19.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: -34.0, z: 66.0, rotY: 0.28, targetHeight: 28.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: 4.0, z: 74.0, rotY: -0.45, targetHeight: 36.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 40.0, z: 62.0, rotY: -0.58, targetHeight: 26.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: -46.0, z: 18.0, rotY: 1.4, targetHeight: 24.0, castShadow: false },
-  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 48.0, z: 12.0, rotY: -1.52, targetHeight: 23.0, castShadow: false },
+  // Real cliff faces & distant mountain ridges/peaks framing ONLY the FAR horizon (never entering the street!)
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: -42.0, z: 54.0, rotY: 0.42, targetHeight: 18.0, maxFootprint: 34.0, castShadow: false },
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: 42.0, z: 56.0, rotY: -0.46, targetHeight: 19.0, maxFootprint: 34.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: -48.0, z: 78.0, rotY: 0.28, targetHeight: 22.0, maxFootprint: 58.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: 4.0, z: 86.0, rotY: -0.45, targetHeight: 30.0, maxFootprint: 64.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 52.0, z: 76.0, rotY: -0.58, targetHeight: 22.0, maxFootprint: 58.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: -64.0, z: 22.0, rotY: 1.4, targetHeight: 22.0, maxFootprint: 48.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 66.0, z: 18.0, rotY: -1.52, targetHeight: 20.0, maxFootprint: 48.0, castShadow: false },
 ];
 
 export const ABANDONED_CITY_COVER_HINTS: MissionCoverHint[] = [
@@ -608,9 +610,15 @@ function placeNormalizedModel(
   inst.updateMatrixWorld(true);
   const rawBox = new THREE.Box3().setFromObject(inst);
   const ctr = new THREE.Vector3();
+  const rawSize = new THREE.Vector3();
   rawBox.getCenter(ctr);
-  const h = Math.max(0.01, rawBox.max.y - rawBox.min.y);
-  const s = def.targetHeight / h;
+  rawBox.getSize(rawSize);
+  const h = Math.max(0.01, rawSize.y);
+  let s = def.targetHeight / h;
+  if (def.maxFootprint && def.maxFootprint > 0) {
+    const horizMax = Math.max(0.01, rawSize.x, rawSize.z);
+    s = Math.min(s, def.maxFootprint / horizMax);
+  }
   inst.scale.setScalar(s);
 
   const pivot = new THREE.Group();

@@ -28,6 +28,7 @@ import {
 import { attachDesertWarriorWeapons, type AttachedWeaponRig } from './desertWarriorWeapons';
 import {
   applyWeaponFingerGrip,
+  buildArmedCrouchClip,
   buildArmedRunClip,
   buildCombatGuardWalkClip,
   solveLeftHandIK,
@@ -1161,6 +1162,9 @@ export class ShooterSceneManager {
         });
       }
 
+      // Build armed crouch/cover clips if source Mixamo clips are already ready
+      this.ensureArmedCrouchClips();
+
       this.isPlaying = true;
       this.syncAllRealClipDurationsToCombat();
       this.rebuildSkeletonHelper();
@@ -1241,6 +1245,13 @@ export class ShooterSceneManager {
       rec.item.matchedBones = clip.tracks.length;
       rec.item.duration = Number(clip.duration.toFixed(2));
       this.combat.syncClipDurations({ [rec.item.id]: clip.duration });
+      if (
+        rec.manifestEntry.id === 'crouch_idle' ||
+        rec.manifestEntry.id === 'walk_crouch_right' ||
+        rec.manifestEntry.id === 'rifle_fire'
+      ) {
+        this.ensureArmedCrouchClips();
+      }
       return clip;
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : 'تعذّر تحميل الحركة.';
@@ -1657,7 +1668,7 @@ export class ShooterSceneManager {
 
       if (this.currentAction && this.currentAction !== nextAction) {
         this.currentAction.enabled = true;
-        this.currentAction.crossFadeTo(nextAction, Math.min(fadeDuration, 0.12), false);
+        this.currentAction.crossFadeTo(nextAction, Math.min(fadeDuration, 0.22), false);
         this.previousAction = this.currentAction;
       } else {
         this.previousAction = null;
@@ -1733,6 +1744,50 @@ export class ShooterSceneManager {
       return true;
     }
     return this.playLoadedRecord(rec, fade, loopOnce, timeScale, false);
+  }
+
+  private hasLoadedClip(clipId: string): boolean {
+    return this.clipRecords.some((r) => r.item.id === clipId && Boolean(r.activeClip));
+  }
+
+  /**
+   * Lazily constructs `armed_crouch_idle` & `armed_crouch_walk` once the real Mixamo
+   * `rifle_fire` hold clip and crouch lower-body clips are loaded (zero duplicate rigs!).
+   */
+  private ensureArmedCrouchClips(): void {
+    if (!this.charRig) return;
+    const rifleRec = this.clipRecords.find((r) => r.item.id === 'rifle_fire');
+    if (!rifleRec?.activeClip) return;
+
+    const specs: Array<{ targetId: string; srcId: string; nameAr: string; slot: AnimationSlot; lean: number }> = [
+      { targetId: 'armed_crouch_idle', srcId: 'crouch_idle', nameAr: 'انحناء واحتماء بالسلاح', slot: 'idle', lean: 0.08 },
+      { targetId: 'armed_crouch_walk', srcId: 'walk_crouch_right', nameAr: 'تسلل منحنٍ بالسلاح', slot: 'walk', lean: 0.1 },
+    ];
+    for (const s of specs) {
+      if (this.clipRecords.some((r) => r.item.id === s.targetId)) continue;
+      const srcRec = this.clipRecords.find((r) => r.item.id === s.srcId);
+      if (!srcRec?.activeClip) continue;
+      const blended = buildArmedCrouchClip(s.targetId, srcRec.activeClip, rifleRec.activeClip, s.lean);
+      this.clipRecords.push({
+        item: {
+          id: s.targetId,
+          name: s.nameAr,
+          slot: s.slot,
+          source: 'builtin',
+          duration: Number(blended.duration.toFixed(2)),
+          category: 'weapon',
+          weaponClass: 'firearm',
+          combatOk: true,
+          loaded: true,
+          note: 'يمزج حركة الأرجل المنحنية الحقيقية مع وضعية إمساك البندقية بكلتا اليدين',
+          matchedBones: this.charRig.allBoneNames.length,
+          totalTracks: blended.tracks.length,
+        },
+        rawSourceClip: blended,
+        sourceRig: this.charRig,
+        activeClip: blended,
+      });
+    }
   }
 
   private playSlotAction(slot: AnimationSlot, fade = 0.16, loopOnce = false): boolean {
@@ -1981,7 +2036,7 @@ export class ShooterSceneManager {
         this.syncAllRealClipDurationsToCombat();
         this.playClipById(this.weaponClass === 'firearm' ? 'proc_armed_idle' : 'proc_idle', 0.1, false, 1.0);
         // Eagerly preload core locomotion & combat Mixamo JSONs so walking/firing NEVER stutter!
-        for (const preloadId of ['walk_rifle', 'walk_fwd_left', 'rifle_fire', 'jump', 'jump_down', 'change_dir', 'hit_head', 'death_front', 'jab_cross', 'center_block', 'dodging']) {
+        for (const preloadId of ['walk_rifle', 'walk_fwd_left', 'rifle_fire', 'crouch_idle', 'walk_crouch_right', 'jump', 'jump_down', 'change_dir', 'hit_head', 'death_front', 'jab_cross', 'center_block', 'dodging']) {
           const rec = this.clipRecords.find((r) => r.item.id === preloadId);
           if (rec && !rec.activeClip && rec.manifestEntry) {
             void this.ensureClipLoaded(rec);
@@ -2711,7 +2766,9 @@ export class ShooterSceneManager {
       !isEdgePeekClip &&
       (this.activeClipId === 'pistol_kneel' ||
         this.activeClipId === 'crouch_idle' ||
+        this.activeClipId === 'armed_crouch_idle' ||
         this.activeClipId === 'walk_crouch_right' ||
+        this.activeClipId === 'armed_crouch_walk' ||
         this.virtualCrawl);
 
     const footKeys: Array<'LeftToes' | 'RightToes' | 'LeftFoot' | 'RightFoot'> = [
@@ -4374,8 +4431,13 @@ export class ShooterSceneManager {
         _forward.set(-Math.sin(this.camOrbitYaw), -Math.sin(this.camOrbitPitch) * 0.35, -Math.cos(this.camOrbitYaw));
       }
       _forward.normalize();
-      this.playerYaw = Math.atan2(_forward.x, _forward.z);
-      this.weaponRig?.alignActiveWeaponToward(_forward, 1.0);
+      const targetShotYaw = Math.atan2(_forward.x, _forward.z);
+      let sDiff = targetShotYaw - this.playerYaw;
+      while (sDiff > Math.PI) sDiff -= Math.PI * 2;
+      while (sDiff < -Math.PI) sDiff += Math.PI * 2;
+      // Smoothly turn body toward target without violent snap-jitter on rapid fire!
+      this.playerYaw += THREE.MathUtils.clamp(sDiff, -0.42, 0.42);
+      this.weaponRig?.alignActiveWeaponToward(_forward, 0.92);
       // Alert stealthy enemies when gunfire erupts (pistols have smaller audible radius!)
       this.enemyManager.alertNearby(this.playerPos, this.weaponId === 'pistol' ? 12 : 24);
     } else if (this.charWrapper) {
@@ -5072,7 +5134,12 @@ export class ShooterSceneManager {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 18, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 18, dt);
 
-      const targetYaw = Math.atan2(_moveDir.x, _moveDir.z);
+      const aimingStrafe =
+        this.weaponClass === 'firearm' &&
+        (this.virtualAim || this.virtualFireHold || this.shootCooldown > 0.05);
+      const targetYaw = aimingStrafe
+        ? this.camOrbitYaw + Math.PI
+        : Math.atan2(_moveDir.x, _moveDir.z);
       let diff = targetYaw - this.playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -5084,6 +5151,7 @@ export class ShooterSceneManager {
         this.playerGrounded &&
         !this.virtualCrawl &&
         !this.virtualCrouch &&
+        !aimingStrafe &&
         this.actionLockTimer <= 0 &&
         this.sharpTurnCooldown <= 0 &&
         speedNow > 4.4 &&
@@ -5096,10 +5164,19 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'change_dir';
       }
 
-      this.playerYaw += diff * (1 - Math.exp(-14 * dt));
+      this.playerYaw += diff * (1 - Math.exp(-(aimingStrafe ? 16 : 12) * dt));
     } else {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 17, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 17, dt);
+      // When standing armed in the open, smoothly orient shoulders toward camera aim direction
+      // so spinning the camera never stares into the hero's face or twists the rifle behind the chest!
+      if (!this.isDeadState && this.weaponClass === 'firearm' && this.actionLockTimer <= 0) {
+        const idleTargetYaw = this.camOrbitYaw + Math.PI;
+        let iDiff = idleTargetYaw - this.playerYaw;
+        while (iDiff > Math.PI) iDiff -= Math.PI * 2;
+        while (iDiff < -Math.PI) iDiff += Math.PI * 2;
+        this.playerYaw += iDiff * (1 - Math.exp(-9 * dt));
+      }
     }
 
     // Gravity & Jump
@@ -5421,17 +5498,27 @@ export class ShooterSceneManager {
               this.heroFsm.request('weapon_aim');
             }
           } else if (movingInCover) {
-            this.playClipById('walk_crouch_right', 0.14, false, slideInput < 0 ? -1.0 : 1.0);
+            const crouchMoveId =
+              this.weaponClass === 'firearm' && this.hasLoadedClip('armed_crouch_walk')
+                ? 'armed_crouch_walk'
+                : 'walk_crouch_right';
+            this.playClipById(crouchMoveId, 0.16, false, slideInput < 0 ? -1.0 : 1.0);
             this.heroFsm.request(slideInput < 0 ? 'cover_move_left' : 'cover_move_right');
           } else if (peekSide === 'left') {
-            this.playClipById('proc_cover_peek_l', 0.12, false, 1.0);
+            this.playClipById('proc_cover_peek_l', 0.14, false, 1.0);
             this.heroFsm.request('cover_peek_left');
           } else if (peekSide === 'right') {
-            this.playClipById('proc_cover_peek_r', 0.12, false, 1.0);
+            this.playClipById('proc_cover_peek_r', 0.14, false, 1.0);
             this.heroFsm.request('cover_peek_right');
           } else {
-            // Default Crouch Hide behind barrier when not aiming/firing (anchored on groundY!)
-            this.playClipById(this.weaponId === 'pistol' ? 'pistol_kneel' : 'crouch_idle', 0.16, false, 1.0);
+            // Armed Crouch Hide behind barrier — BOTH hands stay firmly on the rifle!
+            const coverHideId =
+              this.weaponId === 'pistol'
+                ? 'pistol_kneel'
+                : this.weaponClass === 'firearm' && this.hasLoadedClip('armed_crouch_idle')
+                  ? 'armed_crouch_idle'
+                  : 'crouch_idle';
+            this.playClipById(coverHideId, 0.18, false, 1.0);
             this.heroFsm.request('cover_idle');
           }
         }
@@ -5453,7 +5540,15 @@ export class ShooterSceneManager {
         this.playHud.stateName = wantsCoverPeek ? 'cover_aim' : 'in_cover';
       } else if (this.virtualCrouch) {
         if (this.activePreset === 'desert_warrior') {
-          this.playClipById(horizSpeed > 0.3 ? 'walk_crouch_right' : 'crouch_idle', 0.18, false, 1.0);
+          const crouchClip =
+            horizSpeed > 0.3
+              ? this.weaponClass === 'firearm' && this.hasLoadedClip('armed_crouch_walk')
+                ? 'armed_crouch_walk'
+                : 'walk_crouch_right'
+              : this.weaponClass === 'firearm' && this.hasLoadedClip('armed_crouch_idle')
+                ? 'armed_crouch_idle'
+                : 'crouch_idle';
+          this.playClipById(crouchClip, 0.18, false, 1.0);
         } else {
           this.playSlotAction('idle', 0.18);
         }
@@ -5568,13 +5663,13 @@ export class ShooterSceneManager {
 
     // Dynamic Pitch-Synced Crosshair (matches computeCameraAimPoint raycast 1:1!)
     // Dragging UP lowers camOrbitPitch -> crosshair rises UP (+NDC Y, negative CSS vh).
-    const clampedPitch = THREE.MathUtils.clamp(this.camOrbitPitch, -0.1, 0.72);
-    const crosshairNdcY = THREE.MathUtils.clamp((0.24 - clampedPitch) * 0.68, -0.26, 0.26);
+    const clampedPitch = THREE.MathUtils.clamp(this.camOrbitPitch, -0.08, 0.56);
+    const crosshairNdcY = THREE.MathUtils.clamp((0.22 - clampedPitch) * 0.62, -0.22, 0.22);
     this._screenCenter.set(0, crosshairNdcY);
     this.playHud.crosshairOffsetY = THREE.MathUtils.damp(
       this.playHud.crosshairOffsetY ?? 0,
       -crosshairNdcY * 46,
-      18,
+      16,
       dt,
     );
 
@@ -5583,7 +5678,7 @@ export class ShooterSceneManager {
     // =========================================================================
     const activeSpec = WEAPON_SPECS[this.weaponId];
     const inLowCover = Boolean(this.activeCover && this.coverPeekBlend < 0.5);
-    const baseFov = inLowCover ? 55 : 58;
+    const baseFov = inLowCover ? 54 : 56;
     const targetFov = this.virtualAim && this.weaponClass === 'firearm' ? activeSpec.zoomFov : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.15) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
@@ -5592,13 +5687,13 @@ export class ShooterSceneManager {
 
     // Comfortable over-the-shoulder distance showing full torso, weapon & cover edge clearly
     const desiredCamDist = this.virtualAim
-      ? (this.weaponId === 'sniper' ? 3.35 : 3.95)
+      ? (this.weaponId === 'sniper' ? 3.25 : 3.85)
       : inLowCover
-        ? 4.5
-        : 5.2;
-    const minCamDist = 1.65; // Hard floor so camera NEVER glues onto hero's head!
+        ? 4.35
+        : 4.95;
+    const minCamDist = 1.95; // Hard floor so camera NEVER glues onto hero's head or face!
 
-    const baseCamHeight = (this.virtualAim ? 1.82 : inLowCover ? 1.62 : 2.15) + Math.sin(this.camOrbitPitch) * 2.1;
+    const baseCamHeight = (this.virtualAim ? 1.8 : inLowCover ? 1.62 : 2.08) + Math.sin(clampedPitch) * 1.95;
     // Raise camera slightly above active barrier edge during peek/aim so cover never blocks sightlines
     const coverClearHeight =
       this.activeCover && (this.virtualAim || this.coverPeekBlend > 0.2)
@@ -5609,9 +5704,9 @@ export class ShooterSceneManager {
     const shoulderSign = peekSide === 'left' ? -1 : 1;
     const shoulderOffset =
       this.activeCover || this.virtualAim
-        ? 0.68 * shoulderSign
+        ? 0.66 * shoulderSign
         : this.weaponClass === 'firearm'
-          ? 0.35
+          ? 0.42
           : 0.0;
     const rightX = Math.cos(this.camOrbitYaw) * shoulderOffset;
     const rightZ = -Math.sin(this.camOrbitYaw) * shoulderOffset;
@@ -5621,16 +5716,16 @@ export class ShooterSceneManager {
       : this.slideTimer > 0
         ? 0.9
         : inLowCover || this.virtualCrouch
-          ? 1.1
+          ? 1.12
           : 1.44 + this.coverPeekLiftY * 0.65;
     _camGoalTarget.set(
-      this.playerPos.x + rightX * 0.48,
+      this.playerPos.x + rightX * 0.45,
       this.playerPos.y + targetLookY,
-      this.playerPos.z + rightZ * 0.48,
+      this.playerPos.z + rightZ * 0.45,
     );
 
     const idealCamX = this.playerPos.x + Math.sin(this.camOrbitYaw) * desiredCamDist + rightX;
-    const idealCamY = Math.max(0.95, this.playerPos.y + camHeight + this.coverPeekLiftY * 0.5);
+    const idealCamY = Math.max(this.currentGroundY + 1.05, this.playerPos.y + camHeight + this.coverPeekLiftY * 0.5);
     const idealCamZ = this.playerPos.z + Math.cos(this.camOrbitYaw) * desiredCamDist + rightZ;
 
     // Camera Collision Pull-In: raycast from look target -> desired camera pos against solid walls
@@ -5668,7 +5763,7 @@ export class ShooterSceneManager {
 
     _camGoalPos.set(
       _camGoalTarget.x + (idealCamX - _camGoalTarget.x) * scaleRatio,
-      Math.max(0.95, _camGoalTarget.y + (idealCamY - _camGoalTarget.y) * scaleRatio),
+      Math.max(this.currentGroundY + 0.95, _camGoalTarget.y + (idealCamY - _camGoalTarget.y) * scaleRatio),
       _camGoalTarget.z + (idealCamZ - _camGoalTarget.z) * scaleRatio,
     );
 
@@ -5816,8 +5911,15 @@ export class ShooterSceneManager {
           this.activeClipId === 'proc_reload' ||
           this.activeClipId === 'walk_crouch_right' ||
           this.activeClipId === 'crouch_idle' ||
+          this.activeClipId === 'armed_crouch_idle' ||
+          this.activeClipId === 'armed_crouch_walk' ||
           this.activeClipId === 'proc_cover_peek_l' ||
-          this.activeClipId === 'proc_cover_peek_r');
+          this.activeClipId === 'proc_cover_peek_r' ||
+          this.activeClipId === 'jump' ||
+          this.activeClipId === 'jump_down' ||
+          this.activeClipId === 'proc_vault' ||
+          this.activeClipId === 'proc_slide' ||
+          this.activeClipId === 'change_dir');
       const targetLeftIk = armedPoseActive ? 1.0 : 0.0;
 
       const blendRate = 1 - Math.exp(-14 * dt);
@@ -6062,8 +6164,8 @@ export class ShooterSceneManager {
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.pointerMoved = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
-    this.camOrbitYaw -= dx * 0.0055;
-    this.camOrbitPitch = THREE.MathUtils.clamp(this.camOrbitPitch + dy * 0.004, -0.1, 0.72);
+    this.camOrbitYaw -= dx * 0.0052;
+    this.camOrbitPitch = THREE.MathUtils.clamp(this.camOrbitPitch + dy * 0.0038, -0.08, 0.56);
   };
 
   private readonly onPointerUp = (): void => {

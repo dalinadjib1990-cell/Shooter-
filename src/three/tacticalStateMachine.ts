@@ -230,30 +230,52 @@ export function buildTacticalSupplementalClips(
     safeQuat(rLeg, st, [[0, 0, 0], [-0.95, 0, 0], [-0.92, 0, 0], [0, 0, 0]]),
   ]);
 
-  // 3) Cover Peek Left & Right (anatomically safe subtle torso lean, zero root/pelvis flip!)
-  // Lean roll capped safely at ~9° (spine) + ~4.5° (spine1); gentle athletic drop keeps boots solidly on groundY!
+  // 3) Cover Peek Left & Right (anatomically safe subtle torso lean + verified two-handed rifle hold!)
+  // Lean roll capped safely at ~8° (spine) + ~4° (spine1); arms stay locked onto the rifle grip!
+  const absHold = (bone: string | null, times: number[], q: [number, number, number, number]) => {
+    if (!bone) return null;
+    const vals: number[] = [];
+    for (let i = 0; i < times.length; i++) vals.push(q[0], q[1], q[2], q[3]);
+    return new THREE.QuaternionKeyframeTrack(`${bone}.quaternion`, times, vals);
+  };
+  const rShoulder = pick('mixamorigRightShoulder', 'RightShoulder');
+  const rForeArm = pick('mixamorigRightForeArm', 'RightForeArm');
+  const rHand = pick('mixamorigRightHand', 'RightHand');
+  const lShoulder = pick('mixamorigLeftShoulder', 'LeftShoulder');
+  const lForeArm = pick('mixamorigLeftForeArm', 'LeftForeArm');
+  const lHand = pick('mixamorigLeftHand', 'LeftHand');
+
   const pt = [0, 0.5, 1.0];
   const makePeek = (name: string, dirSign: number) =>
     new THREE.AnimationClip(
       name,
       1.0,
       compact([
-        hipYTrack(pt, [-5.0, -4.0, -5.0]),
+        hipYTrack(pt, [-4.5, -3.5, -4.5]),
         safeQuat(spine, pt, [
-          [0.07, 0.08 * dirSign, -0.14 * dirSign],
-          [0.08, 0.09 * dirSign, -0.15 * dirSign],
-          [0.07, 0.08 * dirSign, -0.14 * dirSign],
+          [0.06, 0.06 * dirSign, -0.12 * dirSign],
+          [0.07, 0.07 * dirSign, -0.13 * dirSign],
+          [0.06, 0.06 * dirSign, -0.12 * dirSign],
         ]),
         safeQuat(spine1, pt, [
-          [0.03, 0.06 * dirSign, -0.06 * dirSign],
-          [0.04, 0.07 * dirSign, -0.07 * dirSign],
-          [0.03, 0.06 * dirSign, -0.06 * dirSign],
+          [0.03, 0.05 * dirSign, -0.05 * dirSign],
+          [0.04, 0.06 * dirSign, -0.06 * dirSign],
+          [0.03, 0.05 * dirSign, -0.05 * dirSign],
         ]),
         safeQuat(neck, pt, [
-          [-0.07, -0.06 * dirSign, 0.09 * dirSign],
-          [-0.07, -0.07 * dirSign, 0.1 * dirSign],
-          [-0.07, -0.06 * dirSign, 0.09 * dirSign],
+          [-0.06, -0.05 * dirSign, 0.08 * dirSign],
+          [-0.06, -0.06 * dirSign, 0.09 * dirSign],
+          [-0.06, -0.05 * dirSign, 0.08 * dirSign],
         ]),
+        // Verified Mixamo two-handed rifle hold so peeking NEVER disconnects arms from the rifle!
+        absHold(rShoulder, pt, [0.2894, -0.2853, 0.7064, 0.5795]),
+        absHold(rArm, pt, [0.4526, -0.1983, -0.4892, 0.7187]),
+        absHold(rForeArm, pt, [0.0739, 0.0008, -0.7536, 0.6531]),
+        absHold(rHand, pt, [-0.2568, 0.6902, 0.1405, 0.6617]),
+        absHold(lShoulder, pt, [0.4003, 0.2235, -0.6471, 0.6091]),
+        absHold(lArm, pt, [0.3700, -0.2393, 0.2304, 0.8676]),
+        absHold(lForeArm, pt, [0.0502, -0.0015, 0.5338, 0.8441]),
+        absHold(lHand, pt, [-0.2174, -0.9338, -0.2042, 0.1977]),
         // Subtle crouched athletic stance (multiplied onto Mixamo rest legs -> NEVER flips or sinks!)
         safeQuat(lUpLeg, pt, [[0.18, 0.03, 0.02], [0.16, 0.03, 0.02], [0.18, 0.03, 0.02]]),
         safeQuat(rUpLeg, pt, [[0.16, -0.03, -0.02], [0.14, -0.03, -0.02], [0.16, -0.03, -0.02]]),
