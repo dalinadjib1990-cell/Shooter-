@@ -2665,18 +2665,21 @@ export class ShooterSceneManager {
   private getGroundHeightWithRaycast(x: number, z: number, refY: number): number {
     let bestY = this.getGroundHeightAt(x, z);
     const activeFloorGroup = this.activeWorldId === 'training_arena' ? this.arenaGroup : this.customWorldGroup;
-    this._groundRayOrigin.set(x, refY + 2.2, z);
+    this._groundRayOrigin.set(x, refY + 1.8, z);
     this._groundRaycaster.set(this._groundRayOrigin, this._downDir);
     this._groundRaycaster.near = 0.05;
-    this._groundRaycaster.far = 4.6;
+    this._groundRaycaster.far = 3.6;
     const hits = this._groundRaycaster.intersectObject(activeFloorGroup, true);
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       const obj = h.object as THREE.Mesh;
       if (!obj.isMesh || !obj.visible) continue;
-      // Ignore tall walls, barrier caps, dust particles, and vertical faces — only true walkable ground!
-      if (h.face && h.face.normal.y < 0.72 && obj.userData?.isGroundFloor !== true) continue;
-      if (h.point.y <= refY + 0.55 && h.point.y >= refY - 1.5 && h.point.y > bestY) {
+      // Only raycast true walkable floor meshes — never rubble, vehicles, debris, curbs, or cover props
+      // (sidewalks & ramps are already resolved accurately by getGroundHeightAt via elevatedSurfaces).
+      const isMarkedFloor = obj.userData?.isGroundFloor === true;
+      if (this.activeWorldId !== 'training_arena' && !isMarkedFloor) continue;
+      if (!isMarkedFloor && h.face && h.face.normal.y < 0.85) continue;
+      if (h.point.y <= refY + 0.35 && h.point.y >= refY - 1.2 && h.point.y > bestY) {
         bestY = h.point.y;
         break;
       }
@@ -2735,14 +2738,14 @@ export class ShooterSceneManager {
       return;
     }
 
-    // Measure raw animation bone error before previously applied ground + peek offsets
-    const appliedPrevY = this.smoothFootGroundOffset + this.coverPeekLiftY;
+    // Use the ACTUAL applied charModel.position.y from the previous frame so subtracting it
+    // never drifts out of sync when emergency clamps or coverPeekLiftY change!
+    const appliedPrevY = this.charModel.position.y;
     const rawMinY = minContactY - appliedPrevY;
 
-    // HARD GROUND LOCK:
-    // - If pose dips below groundY (rawMinY < groundY): lift UP cleanly up to +0.55m!
+    // HARD GROUND LOCK (stabilized with deadzone & clamped damping to prevent stride micro-bounce!):
+    // - If pose dips below groundY (rawMinY < groundY): lift UP cleanly up to +0.55m
     // - If pose floats slightly above groundY: pull DOWN gently (at most -0.10m standing/peeking, -0.16m hiding low).
-    //   OLD BUG: clamp(..., -0.82, 0.32) pulled the hero 82cm UNDERGROUND during cover peeks!
     const maxDownShift = isHidingLow ? -0.16 : -0.1;
     let rawOffsetNeeded = THREE.MathUtils.clamp(groundY - rawMinY, maxDownShift, 0.55);
 
@@ -2757,10 +2760,25 @@ export class ShooterSceneManager {
       }
     }
 
-    this.smoothFootGroundOffset = THREE.MathUtils.damp(this.smoothFootGroundOffset, rawOffsetNeeded, 20, dt);
+    // Small deadzone suppresses 1–2 cm Mixamo toe-flex jitter during idle/walk/crouch
+    const targetOffset =
+      Math.abs(rawOffsetNeeded - this.smoothFootGroundOffset) < 0.018
+        ? this.smoothFootGroundOffset
+        : rawOffsetNeeded;
+    const liftLambda = targetOffset > this.smoothFootGroundOffset ? 14 : 9;
+    this.smoothFootGroundOffset = THREE.MathUtils.damp(
+      this.smoothFootGroundOffset,
+      targetOffset,
+      liftLambda,
+      dt,
+    );
 
-    // Final unconditional anti-sink floor clamp: neither feet nor cover peek lift can go below groundY
-    const safeGroundLift = Math.max(this.smoothFootGroundOffset, groundY - rawMinY);
+    // Smooth anti-sink clamp: only force instant lift if feet sink deeply (>6cm below groundY)
+    // so normal animation flex never causes frame-to-frame upward snapping!
+    const deepSinkLift = groundY - 0.06 - rawMinY;
+    const safeGroundLift = deepSinkLift > this.smoothFootGroundOffset
+      ? deepSinkLift
+      : this.smoothFootGroundOffset;
     this.charModel.position.y = safeGroundLift + this.coverPeekLiftY;
   }
 
@@ -5044,7 +5062,7 @@ export class ShooterSceneManager {
         let cDiff = desiredCoverYaw - this.playerYaw;
         while (cDiff > Math.PI) cDiff -= Math.PI * 2;
         while (cDiff < -Math.PI) cDiff += Math.PI * 2;
-        this.playerYaw += cDiff * Math.min(1, dt * 15);
+        this.playerYaw += cDiff * (1 - Math.exp(-13 * dt));
       }
     } else if (hasInput) {
       const mag = Math.min(1, _moveDir.length());
@@ -5078,7 +5096,7 @@ export class ShooterSceneManager {
         this.playHud.stateName = 'change_dir';
       }
 
-      this.playerYaw += diff * Math.min(1, dt * 18);
+      this.playerYaw += diff * (1 - Math.exp(-14 * dt));
     } else {
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, 0, 17, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, 0, 17, dt);
@@ -5121,16 +5139,17 @@ export class ShooterSceneManager {
     if (!blockedX) this.playerPos.x = nextX;
     if (!blockedZ) this.playerPos.z = nextZ;
 
-    // Firm hero-vs-enemy body separation matching enemySystem stopping radii (prevents Riot Shield sticking!)
-    if (!this.isDeadState) {
+    // Smooth damped hero-vs-enemy body separation (skip while locked into cover to stop vibrating contact!)
+    if (!this.isDeadState && !this.activeCover) {
       for (const e of this.enemyManager.enemies) {
         if (!e.alive) continue;
         const minSep = e.role === 'melee' ? 1.82 : 2.15;
         const ex = this.playerPos.x - e.group.position.x;
         const ez = this.playerPos.z - e.group.position.z;
         const ed = Math.hypot(ex, ez);
-        if (ed > 0.001 && ed < minSep) {
-          const push = (minSep - ed) * 0.38;
+        const deficit = minSep - ed;
+        if (ed > 0.001 && deficit > 0.04) {
+          const push = Math.min(0.08, deficit * (1 - Math.exp(-10 * dt)));
           this.playerPos.x += (ex / ed) * push;
           this.playerPos.z += (ez / ed) * push;
         }
@@ -5516,10 +5535,10 @@ export class ShooterSceneManager {
         let yawDiff = desiredYaw - this.camOrbitYaw;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-        this.camOrbitYaw += yawDiff * Math.min(1, dt * 6.5);
+        this.camOrbitYaw += yawDiff * (1 - Math.exp(-5.8 * dt));
 
         const desiredPitch = THREE.MathUtils.clamp(Math.atan2(-toY, flatDist) + 0.14, -0.06, 0.56);
-        this.camOrbitPitch = THREE.MathUtils.damp(this.camOrbitPitch, desiredPitch, 5.5, dt);
+        this.camOrbitPitch = THREE.MathUtils.damp(this.camOrbitPitch, desiredPitch, 5.2, dt);
       }
     }
 
@@ -5666,12 +5685,14 @@ export class ShooterSceneManager {
       this._cleanCamTarget.z = THREE.MathUtils.damp(this._cleanCamTarget.z, _camGoalTarget.z, 18, dt);
     }
 
-    // Isolated damped Camera Shake offset (applied visually AFTER base pose, decays cleanly to zero)
+    // Isolated smooth damped Camera Shake offset (replaces white-noise Math.random flicker!)
     if (this.camShake > 0.0005) {
-      this.camShake = Math.max(0, this.camShake - dt * 1.8);
+      this.camShake = Math.max(0, this.camShake - dt * 2.2);
+      const tShake = performance.now();
+      const amp = Math.min(this.camShake, 0.085);
       this._camShakeOffset.set(
-        (Math.random() - 0.5) * this.camShake,
-        (Math.random() - 0.5) * this.camShake * 0.6,
+        Math.sin(tShake * 0.052) * amp * 0.65,
+        Math.cos(tShake * 0.041) * amp * 0.45,
         0,
       );
     } else {
@@ -5725,9 +5746,9 @@ export class ShooterSceneManager {
     this.hudSyncTimer += dt;
     const syncRate =
       this.pointerDown || this.virtualAim || this.virtualFireHold
-        ? 0.032
+        ? 0.05
         : this.playHud.lockedTarget
-          ? 0.08
+          ? 0.09
           : 0.16;
     if (this.hudSyncTimer > syncRate) {
       this.hudSyncTimer = 0;
@@ -5755,12 +5776,18 @@ export class ShooterSceneManager {
       return;
     }
 
+    // Update Play Mode physics/position/groundY/camera FIRST so mixer, foot-grounding,
+    // weapon aim raycast, and LeftHandIK all operate on the SAME current frame (zero 1-frame lag/jitter!).
+    if (this.mode === 'play') {
+      this.updatePlayMode(dt);
+    }
+
     // Animation Mixer update — ALWAYS tick in Play Mode so character never freezes if Studio started paused!
     if (this.mixer && (this.isPlaying || this.mode === 'play')) {
       this.mixer.update(dt);
     }
 
-    // Real Ground Check bone-floor clamping: prevents floating in Cover/Crouch/Aim/Fire!
+    // Real Ground Check bone-floor clamping: prevents floating or micro-bouncing in Cover/Crouch/Aim/Fire!
     if (this.mode === 'play' && this.activePreset === 'desert_warrior') {
       this.snapHeroFeetToGround(this.currentGroundY, dt);
     }
@@ -5793,7 +5820,7 @@ export class ShooterSceneManager {
           this.activeClipId === 'proc_cover_peek_r');
       const targetLeftIk = armedPoseActive ? 1.0 : 0.0;
 
-      const blendRate = Math.min(1, dt * 14);
+      const blendRate = 1 - Math.exp(-14 * dt);
       this.smoothRightGripWeight = THREE.MathUtils.lerp(this.smoothRightGripWeight, targetRightGrip, blendRate);
       this.smoothLeftIkWeight = THREE.MathUtils.lerp(this.smoothLeftIkWeight, targetLeftIk, blendRate);
 
@@ -5932,8 +5959,6 @@ export class ShooterSceneManager {
         }
       }
       this.controls.update();
-    } else {
-      this.updatePlayMode(dt);
     }
 
     this.vfx.update(dt, this.camera);

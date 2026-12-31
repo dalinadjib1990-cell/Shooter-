@@ -343,7 +343,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => managerRef.current?.setMode('play')}
+                onClick={() => {
+                  if (!snapshot.playHud.missionId && snapshot.playHud.activeWorldId === 'training_arena') {
+                    void managerRef.current?.startMission('abandoned_city');
+                  } else {
+                    managerRef.current?.setMode('play');
+                  }
+                }}
                 className="flex items-center gap-1 px-2 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer text-slate-300 hover:text-white"
               >
                 <Gamepad2 className="w-3.5 h-3.5" />
