@@ -19,7 +19,7 @@ export interface AttachedWeaponRig {
   alignWeaponToBothHands: (weight: number) => void;
   resetAimAlignment: () => void;
   /** Moves the held gun so its grip sits at `grip` with the barrel along `dir` */
-  placeFirearm: (grip: THREE.Vector3, dir: THREE.Vector3, weight: number) => void;
+  placeFirearm: (grip: THREE.Vector3, dir: THREE.Vector3, weight: number, roll?: number) => void;
   /** Returns the gun to its default seat in the right hand */
   resetFirearmSeat: () => void;
   /** Returns active weapon's world barrel tip and normalized world forward vector. */
@@ -629,15 +629,16 @@ export function attachDesertWarriorWeapons(
   const resetFirearmSeat = (): void => {
     firearmHandPivot.position.copy(seatPosition);
   };
-  const placeFirearm = (grip: THREE.Vector3, dir: THREE.Vector3, weight: number): void => {
+  const placeFirearm = (grip: THREE.Vector3, dir: THREE.Vector3, weight: number, roll = 0): void => {
     const [up, forward] = PISTOL_GRIP[activeWeaponId] ?? [0, 0];
     const z = dir.clone().normalize();
-    const x = _worldUp.clone().cross(z).normalize();
+    const x = _worldUp.clone().cross(z).normalize().applyAxisAngle(z, roll);
     const origin = grip.clone().addScaledVector(z.clone().cross(x), -up).addScaledVector(z, -forward);
     firearmHandPivot.parent?.updateWorldMatrix(true, false);
     const local = firearmHandPivot.parent?.worldToLocal(origin);
     if (local) firearmHandPivot.position.lerpVectors(seatPosition, local, weight);
     alignActiveWeaponToward(dir, 1);
+    firearmHandPivot.rotateZ(roll);
     firearmHandPivot.updateWorldMatrix(true, true);
   };
 

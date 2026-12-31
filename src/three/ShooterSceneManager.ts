@@ -32,7 +32,7 @@ import {
   solveLeftHandIK,
   type ArmBonesForIK,
 } from './weaponGripAndIK';
-import { buildForwardArmedClip } from './armedPoses';
+import { buildForwardArmedClip, buildProneClip } from './armedPoses';
 import { createWeaponHold } from './weaponHold';
 import { ShooterAudio } from './audio';
 import {
@@ -91,6 +91,25 @@ const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _aimDir = new THREE.Vector3();
+
+/** Seconds of each strike clip that contain the actual move */
+const COMBAT_WINDOWS: Record<string, [number, number]> = {
+  jab_cross: [0.3, 1.7],
+  fist_fight_a: [0.5, 2.5],
+  fist_fight_b: [0.4, 2.4],
+  elbow_punch: [0.4, 1.6],
+  elbow_punch_alt: [0.4, 1.6],
+  mutant_punch: [0, 1.0],
+  flying_kick: [0, 1.4],
+  capoeira_kick: [0.2, 2.8],
+  capoeira_kick_alt: [0.2, 2.8],
+  breakdance_finisher: [0.3, 5.0],
+  breakdance_freeze: [0, 3.0],
+  sword_slash: [0, 1.6],
+  dodging: [0.25, 1.3],
+};
+
+const FIGHT_CLIP_RE = /punch|fist_fight|jab_cross|kick|breakdance|center_block|dodging|hit_head|death|dying|sword_slash/;
 const _right = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -219,6 +238,8 @@ export class ShooterSceneManager {
   private weaponHoldModel: THREE.Object3D | null = null;
   private holdWeight = 0;
   private holdAim = 0;
+  private gunStowed = false;
+  private readonly combatClips = new WeakMap<THREE.AnimationClip, THREE.AnimationClip>();
   private readonly swapClips = new Map<string, THREE.AnimationClip>();
   private camShake = 0;
   private camOrbitYaw = Math.PI; // Behind player looking +Z
@@ -820,6 +841,31 @@ export class ShooterSceneManager {
       );
 
       // Weapon poses: legs per movement + forward-aiming rifle_fire torso
+      const prone: Array<[string, string, boolean]> = [
+        ['prone_crawl', 'زحف على البطن', true],
+        ['prone_idle', 'انبطاح', false],
+      ];
+      for (const [id, name, moving] of prone) {
+        const clip = buildProneClip(loaded.model, id, moving);
+        this.clipRecords.push({
+          item: {
+            id,
+            name,
+            slot: 'walk',
+            source: 'builtin',
+            duration: Number(clip.duration.toFixed(2)),
+            category: 'movement',
+            combatOk: true,
+            loaded: true,
+            matchedBones: loaded.rig.allBoneNames.length,
+            totalTracks: clip.tracks.length,
+          },
+          rawSourceClip: clip,
+          sourceRig: loaded.rig,
+          activeClip: clip,
+        });
+      }
+
       const clipOf = (id: string) => this.clipRecords.find((r) => r.item.id === id)?.activeClip;
       const aimUpper = clipOf('rifle_fire');
       const LOW_READY = 0.38;
@@ -1705,8 +1751,41 @@ export class ShooterSceneManager {
 
     this.weaponId = nextId;
     this.weaponClass = WEAPON_SPECS[nextId].weaponClass;
+    this.gunStowed = false;
     this.weaponRig?.setLoadout(this.weaponId, this.backWeaponId);
     this.syncAmmoHud();
+  }
+
+  /** Moves the held gun out of the fist while fighting, blocking, dodging or falling */
+  private syncGunStow(): void {
+    if (!this.weaponRig || this.activePreset !== 'desert_warrior') return;
+    const stow =
+      this.mode === 'play' &&
+      this.weaponClass === 'firearm' &&
+      this.weaponSwapTimer <= 0 &&
+      FIGHT_CLIP_RE.test(this.activeClipId ?? '');
+    if (stow === this.gunStowed) return;
+    this.gunStowed = stow;
+    if (stow) {
+      const onBack = WEAPON_SPECS[this.weaponId].canHolsterOnBack ? this.weaponId : this.backWeaponId;
+      this.weaponRig.setLoadout('unarmed', onBack);
+    } else {
+      this.weaponRig.setLoadout(this.weaponId, this.backWeaponId);
+    }
+  }
+
+  /** The clip trimmed to its action, so strikes start at once and are never cut off half way */
+  private combatRecord(clipId: string): StoredClipRecord | null {
+    const rec = this.clipRecords.find((r) => r.item.id === clipId);
+    const window_ = COMBAT_WINDOWS[clipId];
+    if (!rec?.activeClip || !window_) return null;
+    let clip = this.combatClips.get(rec.activeClip);
+    if (!clip) {
+      const [start, end] = window_;
+      clip = THREE.AnimationUtils.subclip(rec.activeClip, `combat_${clipId}`, Math.round(start * 30), Math.round(end * 30), 30);
+      this.combatClips.set(rec.activeClip, clip);
+    }
+    return { ...rec, activeClip: clip };
   }
 
   private stopSwapAnimation(fade = 0): void {
@@ -1988,7 +2067,7 @@ export class ShooterSceneManager {
 
   public triggerDodge(): void {
     if (this.isDeadState || this.actionLockTimer > 0.15 || this.virtualCrawl) return;
-    this.actionLockTimer = 0.55;
+    this.actionLockTimer = 0.62;
     this.playHud.stateName = 'dodge';
     this.playHud.activeAction = 'تفادي';
     this.audio.playJump();
@@ -1996,7 +2075,9 @@ export class ShooterSceneManager {
     _right.set(Math.cos(this.camOrbitYaw), 0, -Math.sin(this.camOrbitYaw)).normalize();
     this.playerVel.x = _right.x * 8.5;
     this.playerVel.z = _right.z * 8.5;
-    this.playClipById('dodging', 0.08, true, 1.4);
+    const dodge = this.combatRecord('dodging');
+    if (dodge) this.playLoadedRecord(dodge, 0.08, true, 1.5);
+    else this.playClipById('dodging', 0.08, true, 1.4);
     this.emitState();
   }
 
@@ -2015,9 +2096,11 @@ export class ShooterSceneManager {
     this.camShake = Math.max(this.camShake, 0.12 + damage * 0.002);
     this.playHud.activeAction = labelAr;
     this.playHud.stateName = stateName;
-    this.actionLockTimer = Math.max(0.28, duration / timeScale * 0.72);
-    this.meleeCooldown = Math.max(0.22, duration / timeScale * 0.45);
-    this.comboWindowTimer = 1.35;
+    const strike = this.activePreset === 'desert_warrior' ? this.combatRecord(clipId) : null;
+    const seconds = (strike?.activeClip?.duration ?? duration) / timeScale;
+    this.actionLockTimer = Math.max(0.28, seconds - 0.08);
+    this.meleeCooldown = Math.max(0.22, seconds * 0.6);
+    this.comboWindowTimer = seconds + 0.6;
 
     if (this.charWrapper) {
       _vecA.copy(this.charWrapper.position);
@@ -2028,7 +2111,9 @@ export class ShooterSceneManager {
       this.vfx.triggerMeleeSlash(_vecA, _forward);
     }
 
-    if (this.activePreset === 'desert_warrior') {
+    if (strike) {
+      this.playLoadedRecord(strike, 0.1, true, timeScale);
+    } else if (this.activePreset === 'desert_warrior') {
       this.playClipById(clipId, 0.08, true, timeScale);
     } else {
       this.playSlotAction('melee', 0.08, true);
@@ -2042,7 +2127,7 @@ export class ShooterSceneManager {
       hitEnd,
       range,
       hitIds: new Set<number>(),
-      duration: duration / timeScale,
+      duration: seconds,
       elapsed: 0,
     };
     this.emitState();
@@ -2110,10 +2195,10 @@ export class ShooterSceneManager {
       { clipId: 'capoeira_kick_alt', labelAr: 'ركلة ثلاثية (2/3): كابويرا', damage: 42, duration: 1.05, range: 4.4, timeScale: 1.75 },
       { clipId: 'flying_kick', labelAr: 'ركلة ثلاثية (3/3): طائرة!', damage: 52, duration: 1.0, range: 4.9, timeScale: 1.4 },
     ];
-    this.tripleKickTimer = 0.72;
     this.playHud.tripleKickActive = true;
     this.vfx.spawnShockwave(this.playerPos, 0xf59e0b, 3.2);
     this.startCombatStrike('capoeira_kick', 'ركلة ثلاثية (1/3): كابويرا!', 'triple_kick_1', 36, 0.24, 0.72, 1.0, 4.3, 1.85);
+    this.tripleKickTimer = this.actionLockTimer;
   }
 
   public triggerBreakdance(): void {
@@ -2228,6 +2313,12 @@ export class ShooterSceneManager {
   // --- Combat & VFX Actions ---
   public triggerShoot(): void {
     if (this.isDeadState || this.shootCooldown > 0 || this.reloadTimer > 0 || this.weaponSwapTimer > 0 || this.swapActionTimer > 0) return;
+    if (this.gunStowed) {
+      // Shooting breaks off a strike and brings the gun back to the hands
+      this.actionLockTimer = 0;
+      this.activeStrike = null;
+      this.tripleKickQueue = [];
+    }
 
     // Auto-equip primary firearm if user clicks Shoot in Studio mode
     if (this.weaponClass !== 'firearm' && this.activePreset === 'desert_warrior') {
@@ -2503,7 +2594,6 @@ export class ShooterSceneManager {
       this.tripleKickTimer -= dt;
       if (this.tripleKickTimer <= 0) {
         const nextKick = this.tripleKickQueue.shift()!;
-        this.tripleKickTimer = nextKick.duration * 0.72;
         if (nextKick.clipId === 'flying_kick') {
           this.playerVel.x += Math.sin(this.playerYaw) * 5.8;
           this.playerVel.z += Math.cos(this.playerYaw) * 5.8;
@@ -2520,21 +2610,21 @@ export class ShooterSceneManager {
           nextKick.range,
           nextKick.timeScale,
         );
+        this.tripleKickTimer = this.actionLockTimer;
         if (this.tripleKickQueue.length === 0) {
           this.playHud.tripleKickActive = false;
         }
       }
     }
 
-    // Continuous hold-to-fire for touch controls
-    if (this.virtualFireHold && this.weaponClass === 'firearm') {
-      this.triggerShoot();
-    }
-
     // Active hitbox swing window check with duplicate-hit prevention
     if (this.activeStrike) {
       this.activeStrike.elapsed += dt;
       const norm = this.activeStrike.elapsed / Math.max(0.01, this.activeStrike.duration);
+      // Once the blow has landed, moving cancels the rest of the recovery
+      if (norm > this.activeStrike.hitEnd + 0.08 && this.tripleKickQueue.length === 0 && Math.hypot(this.playerVel.x, this.playerVel.z) > 1.5) {
+        this.actionLockTimer = 0;
+      }
       if (norm >= this.activeStrike.hitStart && norm <= this.activeStrike.hitEnd) {
         for (let i = 0; i < this.targets.length; i++) {
           const target = this.targets[i];
@@ -2686,12 +2776,14 @@ export class ShooterSceneManager {
 
     if (!this.isDeadState && !this.virtualBlock && this.actionLockTimer <= 0 && (this.reloadTimer <= 0 || this.activePreset === 'desert_warrior')) {
       if (!this.playerGrounded) {
-        if (this.activePreset === 'desert_warrior') this.playClipById('jump', 0.12, true, 1.0);
+        if (this.activePreset === 'desert_warrior') {
+          if (this.activeClipId !== 'jump') this.playClipById('jump', 0.12, true, 1.0);
+        }
         else this.playSlotAction('jump', 0.12);
         this.playHud.activeAction = 'قفز';
         this.playHud.stateName = 'jump';
       } else if (this.virtualCrawl) {
-        if (this.activePreset === 'desert_warrior') this.playClipById('proc_crawl', 0.2, false, horizSpeed > 0.25 ? 1.15 : 0.05);
+        if (this.activePreset === 'desert_warrior') this.playClipById(horizSpeed > 0.25 ? 'prone_crawl' : 'prone_idle', 0.2, false, 1.0);
         this.playHud.activeAction = 'زحف';
         this.playHud.stateName = this.weaponClass === 'firearm' ? 'crawl_weapon' : 'crawl';
       } else if (this.virtualCrouch) {
@@ -2813,6 +2905,9 @@ export class ShooterSceneManager {
       this.mixer.update(dt);
     }
 
+    if (this.mode === 'play') this.updatePlayMode(dt);
+    this.syncGunStow();
+
     // Exact live weapon-to-hand solver + LeftHandIK + natural finger grip (runs after mixer.update in BOTH Play & Studio!)
     if (this.weaponRig && this.activePreset === 'desert_warrior') {
       const isArmed = this.weaponClass === 'firearm' && !this.isDeadState;
@@ -2848,7 +2943,7 @@ export class ShooterSceneManager {
         isArmed &&
         !inSwap &&
         this.swapActionTimer <= 0 &&
-        (this.activeClipId?.startsWith('armed_') || this.activeClipId === 'jump');
+        !this.gunStowed;
       if (this.charModel && this.weaponHoldModel !== this.charModel) {
         this.weaponHoldModel = this.charModel;
         this.weaponHold = createWeaponHold(this.charModel);
@@ -2859,7 +2954,7 @@ export class ShooterSceneManager {
 
       if (holding && this.weaponHold) {
         _forward
-          .set(Math.sin(this.playerYaw), -0.4, Math.cos(this.playerYaw))
+          .set(Math.sin(this.playerYaw), this.virtualCrawl ? -0.04 : -0.4, Math.cos(this.playerYaw))
           .normalize()
           .lerp(
             _aimDir
@@ -2869,7 +2964,7 @@ export class ShooterSceneManager {
           )
           .normalize();
         const rig = this.weaponRig;
-        this.weaponHold(
+        this.weaponHold.update(
           { placeGun: rig.placeFirearm, getSupportPos: rig.getActiveSupportHandWorldPos },
           {
             dir: _forward,
@@ -2877,11 +2972,14 @@ export class ShooterSceneManager {
             aim: this.holdAim,
             isPistol,
             reload: inReload ? reloadProg : 0,
+            weaponId: this.weaponId,
+            prone: this.activeClipId?.startsWith('prone_') ?? false,
             weight: this.holdWeight,
           },
         );
       } else {
         this.weaponRig.resetFirearmSeat();
+        this.weaponHold?.hideRound();
       }
 
       // Studio showcase keeps the authored arms and only supports them with the left hand
@@ -2912,8 +3010,13 @@ export class ShooterSceneManager {
         );
       }
 
+      // Empty hands and every strike are closed fists, never a flat open palm
+      if (this.armBonesIK && (this.gunStowed || this.weaponClass === 'unarmed') && !this.isDeadState) {
+        applyWeaponFingerGrip(this.armBonesIK, 1, 1, false);
+      }
+
       // Step 3: Natural asymmetric finger grip curl (trigger finger poised forward, thumb wrapped, left C-clamp!)
-      if (this.armBonesIK && (this.smoothRightGripWeight > 0.01 || this.smoothLeftIkWeight > 0.01)) {
+      if (this.armBonesIK && !this.gunStowed && (this.smoothRightGripWeight > 0.01 || this.smoothLeftIkWeight > 0.01)) {
         applyWeaponFingerGrip(
           this.armBonesIK,
           this.smoothRightGripWeight,
@@ -2921,6 +3024,11 @@ export class ShooterSceneManager {
           isPistol,
         );
       }
+    }
+
+    // Continuous hold-to-fire for touch controls (after the gun is seated, so shots leave the real muzzle)
+    if (this.mode === 'play' && this.virtualFireHold && this.weaponClass === 'firearm') {
+      this.triggerShoot();
     }
 
     // Studio mode auto-VFX preview when viewing Shoot or Melee clips
@@ -2968,8 +3076,6 @@ export class ShooterSceneManager {
         }
       }
       this.controls.update();
-    } else {
-      this.updatePlayMode(dt);
     }
 
     this.vfx.update(dt);
