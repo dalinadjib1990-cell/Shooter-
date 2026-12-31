@@ -135,7 +135,7 @@ export default function App() {
   const handleStartPlayFromSplash = useCallback(() => {
     setSplashOpen(false);
     void ensureFullscreenLandscape();
-    managerRef.current?.setMode('play');
+    void managerRef.current?.startMission('abandoned_city');
     if (musicOn) {
       managerRef.current?.startMusic();
     } else {

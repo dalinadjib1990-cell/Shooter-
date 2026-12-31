@@ -2434,8 +2434,25 @@ export class ShooterSceneManager {
 
       if (worldRes.barrels && worldRes.barrels.length > 0) {
         this.sectorPropsGroup.visible = true;
+        const barrelProto = worldRes.barrelPrototype ?? null;
         for (const b of worldRes.barrels) {
-          const mesh = buildFuelBarrelMesh(b.x, b.z);
+          let mesh: THREE.Group;
+          if (barrelProto) {
+            const inst = barrelProto.clone(true);
+            inst.updateMatrixWorld(true);
+            const rawBox = new THREE.Box3().setFromObject(inst);
+            const ctr = new THREE.Vector3();
+            rawBox.getCenter(ctr);
+            const h = Math.max(0.01, rawBox.max.y - rawBox.min.y);
+            const s = 1.02 / h;
+            inst.scale.setScalar(s);
+            inst.position.set(-ctr.x * s, -rawBox.min.y * s, -ctr.z * s);
+            mesh = new THREE.Group();
+            mesh.position.set(b.x, 0, b.z);
+            mesh.add(inst);
+          } else {
+            mesh = buildFuelBarrelMesh(b.x, b.z);
+          }
           this.sectorPropsGroup.add(mesh);
           this.fuelBarrels.push({
             group: mesh,
@@ -2446,6 +2463,13 @@ export class ShooterSceneManager {
         }
       } else {
         this.sectorPropsGroup.visible = false;
+      }
+
+      if (worldRes.loadReport && worldRes.loadReport.failed.length > 0) {
+        this.lastError = `تحذير: فشل تحميل ${worldRes.loadReport.failed.length} أصل في المدينة المهجورة`;
+        console.warn('[Mission1] Failed assets:', worldRes.loadReport.failed);
+      } else {
+        this.lastError = null;
       }
 
       // Place player cleanly at lane entry & auto-arm primary rifle for Cover Fire combat
@@ -2572,12 +2596,13 @@ export class ShooterSceneManager {
   private applyWorldLightingMood(id: WorldId): void {
     if (!this.hemiLight || !this.keyLight) return;
     if (id === 'abandoned_city') {
-      // Cinematic late-afternoon dusty sun casting crisp alley shadows
-      this.hemiLight.color.setHex(0xb8c5d6);
-      this.hemiLight.groundColor.setHex(0x4a3b2c);
-      this.hemiLight.intensity = 1.04;
-      this.keyLight.color.setHex(0xffd8a1);
-      this.keyLight.intensity = 2.75;
+      // Crisp late-afternoon dusty sun — strong shadow contrast so concrete, rust & brick textures pop
+      this.renderer.toneMappingExposure = 1.04;
+      this.hemiLight.color.setHex(0xb4bfd0);
+      this.hemiLight.groundColor.setHex(0x3a2e22);
+      this.hemiLight.intensity = 0.86;
+      this.keyLight.color.setHex(0xffd494);
+      this.keyLight.intensity = 2.68;
       this.keyLight.position.set(11.5, 14.5, -8.5);
       const sd = this.isMobileDevice ? 14 : 24;
       this.keyLight.shadow.camera.left = -sd;
@@ -2588,6 +2613,7 @@ export class ShooterSceneManager {
       this.keyLight.shadow.camera.updateProjectionMatrix();
     } else if (id === 'battlefield') {
       // Warm Golden-Hour desert military sunlight
+      this.renderer.toneMappingExposure = 1.1;
       this.hemiLight.color.setHex(0xf2d1a0);
       this.hemiLight.groundColor.setHex(0x4d3a27);
       this.hemiLight.intensity = 1.08;
@@ -2595,6 +2621,7 @@ export class ShooterSceneManager {
       this.keyLight.intensity = 2.65;
     } else {
       // Default studio & tactical worlds lighting
+      this.renderer.toneMappingExposure = 1.12;
       this.hemiLight.color.setHex(0x9fb8d8);
       this.hemiLight.groundColor.setHex(0x26211c);
       this.hemiLight.intensity = 0.95;
@@ -2783,11 +2810,28 @@ export class ShooterSceneManager {
       // Battlefield already places real GLB barriers, so register cover nodes without duplicate box meshes
       this.rebuildCoverNodes(result.coverHints ?? []);
 
-      // Spawn destructible fuel barrels if this world provides them (e.g. Battlefield)
+      // Spawn destructible fuel barrels (use real explosive-barrel GLB when provided!)
       if (result.barrels && result.barrels.length > 0) {
         this.sectorPropsGroup.visible = true;
+        const barrelProto = result.barrelPrototype ?? null;
         for (const b of result.barrels) {
-          const mesh = buildFuelBarrelMesh(b.x, b.z);
+          let mesh: THREE.Group;
+          if (barrelProto) {
+            const inst = barrelProto.clone(true);
+            inst.updateMatrixWorld(true);
+            const rawBox = new THREE.Box3().setFromObject(inst);
+            const ctr = new THREE.Vector3();
+            rawBox.getCenter(ctr);
+            const h = Math.max(0.01, rawBox.max.y - rawBox.min.y);
+            const s = 1.02 / h;
+            inst.scale.setScalar(s);
+            inst.position.set(-ctr.x * s, -rawBox.min.y * s, -ctr.z * s);
+            mesh = new THREE.Group();
+            mesh.position.set(b.x, 0, b.z);
+            mesh.add(inst);
+          } else {
+            mesh = buildFuelBarrelMesh(b.x, b.z);
+          }
           this.sectorPropsGroup.add(mesh);
           this.fuelBarrels.push({
             group: mesh,
@@ -2798,6 +2842,10 @@ export class ShooterSceneManager {
         }
       } else {
         this.sectorPropsGroup.visible = false;
+      }
+
+      if (result.loadReport && result.loadReport.failed.length > 0) {
+        this.lastError = `تحذير: فشل تحميل ${result.loadReport.failed.length} أصل في العالم`;
       }
 
       this.sectorSurface =

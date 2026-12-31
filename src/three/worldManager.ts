@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { buildAbandonedCityLevel } from './abandonedCityLevel';
+import { buildAbandonedCityLevel, type AssetLoadFailure } from './abandonedCityLevel';
 import {
   buildBattlefieldLevel,
   type ElevatedSurface,
@@ -60,10 +60,10 @@ export const WORLD_CATALOG: Record<WorldId, WorldSpec> = {
     subtitleAr: 'ممر قتالي سينمائي بين أنقاض المباني والمركبات المحترقة والحاجز العسكري وجبال الأفق',
     sourceLabelAr: 'أصول حقيقية PBR + KTX2/Meshopt + LOD',
     previewUrl: '/models/worlds/abandoned_city/tex/cobblestone_col.jpg',
-    fogColor: 0x3f352b,
-    fogDensity: 0.0095,
-    skyColor: 0x4f4336,
-    groundTint: 0xc2ab8d,
+    fogColor: 0x3b3126,
+    fogDensity: 0.0085,
+    skyColor: 0x4b3e30,
+    groundTint: 0xb59c7c,
     arenaRadius: 31.0,
     playerSpawn: { x: 0, z: -17.5, yaw: 0 },
     spawnPoints: [
@@ -176,7 +176,12 @@ export interface LoadedWorldResult {
   elevatedSurfaces?: ElevatedSurface[];
   coverHints?: MissionCoverHint[];
   barrels?: DestructibleBarrelDef[];
+  barrelPrototype?: THREE.Group | null;
   enemies?: SectorEnemyDef[];
+  loadReport?: {
+    loaded: string[];
+    failed: AssetLoadFailure[];
+  };
 }
 
 interface PlacementDef {
@@ -363,7 +368,9 @@ export class WorldManager {
         elevatedSurfaces: ac.elevatedSurfaces,
         coverHints: ac.coverHints,
         barrels: ac.barrels,
+        barrelPrototype: ac.barrelPrototype ?? null,
         enemies: ac.enemies,
+        loadReport: ac.loadReport,
       };
     }
 

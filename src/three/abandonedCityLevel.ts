@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import type { ElevatedSurface } from './battlefieldLevel';
@@ -21,6 +20,8 @@ export interface AbandonedCityBuildResult {
     loaded: string[];
     failed: AssetLoadFailure[];
   };
+  /** Optional real explosive-barrel GLB prototype so destructible barrels use the real imported asset! */
+  barrelPrototype?: THREE.Group | null;
   stats: {
     priorityModels: number;
     deferredModels: number;
@@ -42,350 +43,542 @@ interface CityPlacement {
   /** Wrap in THREE.LOD so far distances swap to a lightweight silhouette proxy */
   lodHideDist?: number;
   lodProxyColor?: number;
-  skinKind?: 'crate' | 'barrel' | 'concrete' | 'rust' | 'plaster';
+  /** Optional weathered tint for untextured car body paints so no vehicle looks shiny brand-new white */
+  weatherUntexturedPaint?: number;
   /** Subtle interior/checkpoint practical light (no shadows for Android FPS) */
   interiorLight?: { ox: number; oy: number; oz: number; color: number; intensity: number; distance: number };
 }
 
+const AC_BASE = '/models/worlds/abandoned_city';
+
 /**
  * STAGE 1 — PRIORITY FOREGROUND & COMBAT CORRIDOR (Zone 1 -> Zone 2 -> Zone 3)
- * Real imported GLB/OBJ/FBX assets forming:
- *  - Main cracked asphalt boulevard (Z = -22 .. +28)
- *  - West cross-alley opening (Z = -3.0, X < -7)
- *  - East cross-alley opening (Z = +11.8, X > +7)
- *  - Clear Cover Fire sightlines along center lane & flanking cover behind real vehicles & barriers
+ * 100% REAL imported GLB/OBJ assets from the user's project — ZERO white Kenney houses,
+ * ZERO untextured boxes, ZERO building-a.fbx placeholder!
+ *
+ * Player spawns at (0, 0, -17.5) facing +Z (camera around (0, 2.3, -22.7)):
+ *  - Left foreground:  armoured-scrap-truck, corrugated rusty tin fence, wooden crates, explosive barrels, abandoned-apartment-building
+ *  - Right foreground: burnt-truck-cab, corrugated rusty tin fence, ammo cans, dumpster, Ruin-1.obj (real 6-JPG ruin!)
+ *  - Center street:    cracked Road001 asphalt + raised PavingStones150 sidewalks (+0.18m) + broken Concrete012 curbs + barricade_tex rusty cover plates
+ *  - Mid street:       armored-security-van, city-taxi, city-bus, derelict-railcar, delivery-van (weathered), elevated-expressway-sound-barrier
+ *  - Far checkpoint:   military-checkpoint, dual watchtower-scrap towers, tank_wreck + battle-tank + armored-black-suv
  */
 const PRIORITY_PLACEMENTS: CityPlacement[] = [
-  // === ZONE 1: Entry Alley & Broken Street (Z = -22 .. -5) ===
+  // ==================== ZONE 1: FOREGROUND ENTRY STREET (Z = -20 .. -4) ====================
+  // Real damaged apartments framing BOTH sides immediately ahead (NO white default buildings!)
   {
-    url: '/models/worlds/abandoned_city/buildings/abandoned-apartment-building.glb',
-    x: -16.2,
-    z: -13.2,
+    url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`,
+    x: -14.4,
+    z: -11.4,
     rotY: Math.PI * 0.5,
-    targetHeight: 13.5,
+    targetHeight: 13.8,
     collide: true,
     colliderShrink: 0.1,
-    lodHideDist: 72,
-    lodProxyColor: 0x6f6457,
-    interiorLight: { ox: 5.5, oy: 2.6, oz: 0, color: 0xffb36b, intensity: 6.5, distance: 15 },
+    lodHideDist: 78,
+    lodProxyColor: 0x5c5247,
+    interiorLight: { ox: 5.2, oy: 2.8, oz: 0, color: 0xffb36b, intensity: 6.0, distance: 14 },
   },
-  // Entry cover barrier pair (clear center gap for shooting!)
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: -2.9, z: -14.0, rotY: 0.05, targetHeight: 1.08, collide: true },
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: 2.9, z: -13.6, rotY: -0.06, targetHeight: 1.08, collide: true },
-  // Burnt Truck Cab & Taxi wreck as iconic Zone 1 Cover Fire landmarks
   {
-    url: '/models/worlds/abandoned_city/vehicles/burnt-truck-cab-v1-lod0.glb',
-    x: -5.4,
-    z: -8.2,
-    rotY: 0.55,
-    targetHeight: 2.25,
+    url: `${AC_BASE}/buildings/mint-night-abandoned-apartment-building.glb`,
+    x: 14.2,
+    z: -1.4,
+    rotY: -Math.PI * 0.5,
+    targetHeight: 14.0,
     collide: true,
-    colliderShrink: 0.14,
+    colliderShrink: 0.1,
+    lodHideDist: 78,
+    lodProxyColor: 0x505a55,
+    interiorLight: { ox: -5.2, oy: 3.1, oz: 0.4, color: 0xffc17d, intensity: 6.5, distance: 15 },
   },
+
+  // HERO WRECKED TRUCKS RIGHT IN CAMERA FRAME 1!
   {
-    url: '/models/worlds/abandoned_city/vehicles/city-taxi-v1-lod0.glb',
-    x: 4.8,
-    z: -7.0,
-    rotY: -0.42,
-    targetHeight: 1.56,
+    url: `${AC_BASE}/vehicles/armoured-scrap-truck-v1-lod0.glb`,
+    x: -3.7,
+    z: -9.8,
+    rotY: 0.44,
+    targetHeight: 2.45,
     collide: true,
     colliderShrink: 0.12,
-    lodHideDist: 56,
-    lodProxyColor: 0x9b8041,
   },
-  // Props, Barricade Fence & Dumpster framing Zone 1 alley
   {
-    url: '/models/worlds/abandoned_city/props/corrugated-sheet-barricade-fence-v1-lod0.glb',
-    x: -8.9,
-    z: -16.2,
+    url: `${AC_BASE}/vehicles/burnt-truck-cab-v1-lod0.glb`,
+    x: 4.1,
+    z: -10.5,
+    rotY: -0.58,
+    targetHeight: 2.28,
+    collide: true,
+    colliderShrink: 0.12,
+  },
+
+  // CORRUGATED RUSTY TIN BARRICADE FENCES — clearly visible on BOTH sides in Frame 1!
+  {
+    url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
+    x: -5.9,
+    z: -13.2,
     rotY: 1.48,
-    targetHeight: 2.15,
+    targetHeight: 2.18,
     collide: true,
     castShadow: true,
   },
   {
-    url: '/models/worlds/abandoned_city/props/dumpster-v1-lod0.glb',
-    x: 8.8,
-    z: -11.5,
-    rotY: -1.35,
-    targetHeight: 1.45,
+    url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
+    x: 6.0,
+    z: -12.9,
+    rotY: -1.46,
+    targetHeight: 2.18,
+    collide: true,
+    castShadow: true,
+  },
+  {
+    url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
+    x: -10.6,
+    z: -6.0,
+    rotY: 0.14,
+    targetHeight: 2.25,
     collide: true,
   },
   {
-    url: '/models/worlds/abandoned_city/props/wooden-military-crate.glb',
-    x: -6.6,
-    z: -13.0,
-    rotY: 0.35,
+    url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
+    x: 8.6,
+    z: 1.2,
+    rotY: -1.52,
+    targetHeight: 2.2,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/corrugated-sheet-barricade-fence-v1-lod0.glb`,
+    x: 11.2,
+    z: 14.5,
+    rotY: -0.1,
+    targetHeight: 2.25,
+    collide: true,
+  },
+
+  // Real rusty explosive barrels, wooden military crates, ammo cans & dumpster RIGHT in foreground
+  {
+    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
+    x: -4.9,
+    z: -12.2,
+    rotY: 0.3,
     targetHeight: 1.02,
     collide: true,
+    castShadow: true,
   },
   {
-    url: '/models/worlds/abandoned_city/props/ammo-can.glb',
-    x: -5.6,
-    z: -12.6,
-    rotY: 0.72,
-    targetHeight: 0.48,
+    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
+    x: 5.0,
+    z: -12.0,
+    rotY: 1.6,
+    targetHeight: 1.02,
+    collide: true,
+    castShadow: true,
+  },
+  {
+    url: `${AC_BASE}/props/wooden-military-crate.glb`,
+    x: -3.2,
+    z: -13.6,
+    rotY: 0.24,
+    targetHeight: 0.98,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/wooden-military-crate.glb`,
+    x: 3.3,
+    z: -13.5,
+    rotY: -0.22,
+    targetHeight: 0.96,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/ammo-can.glb`,
+    x: -2.1,
+    z: -13.8,
+    rotY: 0.65,
+    targetHeight: 0.46,
     collide: false,
     castShadow: false,
   },
   {
-    url: '/models/worlds/abandoned_city/props/double-traffic-mirror-post-v1-lod0.glb',
-    x: 7.4,
-    z: -15.8,
-    rotY: -2.5,
+    url: `${AC_BASE}/props/ammo-can.glb`,
+    x: 2.3,
+    z: -13.7,
+    rotY: -0.55,
+    targetHeight: 0.46,
+    collide: false,
+    castShadow: false,
+  },
+  {
+    url: `${AC_BASE}/props/dumpster-v1-lod0.glb`,
+    x: 7.9,
+    z: -9.8,
+    rotY: -1.42,
+    targetHeight: 1.48,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/double-traffic-mirror-post-v1-lod0.glb`,
+    x: 6.8,
+    z: -15.2,
+    rotY: -2.4,
     targetHeight: 3.9,
     collide: false,
   },
 
-  // === ZONE 2: Abandoned Avenue, Side Alleys & Bus Ambush (Z = -5 .. +13) ===
-  // Notice open West Alley around Z = -3.0 (between abandoned-apartment-building & apartment-block)
-  // and open East Alley around Z = +11.8 (north of mint-night-abandoned-apartment-building)!
+  // Abandoned taxi in Zone 1/2 transition
   {
-    url: '/models/worlds/abandoned_city/buildings/mint-night-abandoned-apartment-building.glb',
-    x: 15.8,
-    z: 2.4,
-    rotY: -Math.PI * 0.5,
-    targetHeight: 13.8,
+    url: `${AC_BASE}/vehicles/city-taxi-v1-lod0.glb`,
+    x: 5.5,
+    z: -4.4,
+    rotY: -0.46,
+    targetHeight: 1.56,
     collide: true,
-    colliderShrink: 0.1,
-    lodHideDist: 72,
-    lodProxyColor: 0x5c6862,
-    interiorLight: { ox: -5.6, oy: 3.2, oz: 0.5, color: 0xffc17d, intensity: 7.5, distance: 16 },
+    colliderShrink: 0.12,
+    weatherUntexturedPaint: 0x8f7a4b,
+    lodHideDist: 60,
+    lodProxyColor: 0x7d6b42,
   },
+
+  // ==================== ZONE 2: DERELICT AVENUE, BUS & SIDE ALLEYS (Z = -4 .. +13) ====================
   {
-    url: '/models/worlds/abandoned_city/buildings/apartment-block-v2-lod0.glb',
-    x: -16.2,
-    z: 8.6,
+    url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`,
+    x: -15.6,
+    z: 7.6,
     rotY: Math.PI * 0.5,
     targetHeight: 14.5,
     collide: true,
     colliderShrink: 0.12,
-    lodHideDist: 68,
-    lodProxyColor: 0x6b6359,
+    lodHideDist: 76,
+    lodProxyColor: 0x5c554c,
   },
-  // Diagonal abandoned City Bus creating dramatic choke point & cover lane
   {
-    url: '/models/worlds/abandoned_city/vehicles/city-bus-v1-lod0.glb',
-    x: 3.8,
-    z: 4.8,
-    rotY: -0.78,
-    targetHeight: 2.85,
+    url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`,
+    x: 16.0,
+    z: 8.2,
+    rotY: -Math.PI * 0.5,
+    targetHeight: 14.2,
+    collide: true,
+    colliderShrink: 0.12,
+    lodHideDist: 76,
+    lodProxyColor: 0x554f47,
+  },
+  // Rusted Derelict Railcar & Armored Security Van creating intense Cover Fire avenue!
+  {
+    url: `${AC_BASE}/vehicles/derelict-railcar-v1-lod0.glb`,
+    x: -10.8,
+    z: 3.4,
+    rotY: 0.12,
+    targetHeight: 3.35,
     collide: true,
     colliderShrink: 0.14,
   },
-  // Abandoned Delivery Van & LOD1 Muscle Car on left flank
   {
-    url: '/models/worlds/abandoned_city/vehicles/delivery-van-v1-lod0.glb',
-    x: -5.2,
-    z: 2.4,
-    rotY: 0.28,
+    url: `${AC_BASE}/vehicles/armored-security-van.glb`,
+    x: -4.8,
+    z: 1.8,
+    rotY: 0.3,
     targetHeight: 2.15,
     collide: true,
     colliderShrink: 0.12,
-    lodHideDist: 58,
-    lodProxyColor: 0x7c7b75,
   },
   {
-    url: '/models/worlds/abandoned_city/vehicles/muscle-car-v1-lod1.glb',
-    x: -4.2,
-    z: 10.6,
+    url: `${AC_BASE}/vehicles/city-bus-v1-lod0.glb`,
+    x: 3.9,
+    z: 4.8,
+    rotY: -0.78,
+    targetHeight: 2.88,
+    collide: true,
+    colliderShrink: 0.14,
+    weatherUntexturedPaint: 0x526b68,
+  },
+  {
+    url: `${AC_BASE}/vehicles/delivery-van-v1-lod0.glb`,
+    x: -6.2,
+    z: -1.8,
+    rotY: 0.24,
+    targetHeight: 2.12,
+    collide: true,
+    colliderShrink: 0.12,
+    weatherUntexturedPaint: 0x7b7568, // Weathered dusty grey-tan instead of shiny white!
+    lodHideDist: 62,
+    lodProxyColor: 0x6b655a,
+  },
+  {
+    url: `${AC_BASE}/vehicles/muscle-car-v1-lod1.glb`,
+    x: -3.8,
+    z: 10.0,
     rotY: -0.62,
     targetHeight: 1.4,
     collide: true,
     colliderShrink: 0.12,
+    weatherUntexturedPaint: 0x693731,
   },
-  // Low concrete barriers & crates for Cover Fire advance + side-alley cover
-  { url: '/models/worlds/urban_base/roads/road-straight-barrier.glb', x: 0.0, z: -2.2, rotY: 0.08, targetHeight: 1.12, collide: true },
-  { url: '/models/worlds/battlefield/roads/road-straight-barrier-half.glb', x: -2.6, z: 6.8, rotY: 0.12, targetHeight: 1.06, collide: true },
-  { url: '/models/worlds/urban_base/roads/road-straight-barrier.glb', x: 6.6, z: -1.8, rotY: -0.22, targetHeight: 1.1, collide: true },
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: -9.8, z: -2.8, rotY: 1.38, targetHeight: 1.06, collide: true },
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: 9.8, z: 12.2, rotY: -1.42, targetHeight: 1.06, collide: true },
   {
-    url: '/models/worlds/abandoned_city/props/corrugated-sheet-barricade-fence-v1-lod0.glb',
+    url: `${AC_BASE}/props/elevated-expressway-sound-barrier-v1-lod0.glb`,
+    x: -11.2,
+    z: -1.6,
+    rotY: Math.PI * 0.5,
+    targetHeight: 2.65,
+    collide: true,
+    colliderShrink: 0.15,
+  },
+  {
+    url: `${AC_BASE}/props/elevated-expressway-sound-barrier-v1-lod0.glb`,
     x: 11.4,
-    z: 14.8,
-    rotY: -0.1,
-    targetHeight: 2.15,
+    z: 10.2,
+    rotY: -Math.PI * 0.5,
+    targetHeight: 2.65,
     collide: true,
+    colliderShrink: 0.15,
   },
   {
-    url: '/models/worlds/abandoned_city/props/wooden-military-crate.glb',
-    x: -6.8,
-    z: 6.5,
-    rotY: 0.15,
-    targetHeight: 1.05,
-    collide: true,
-  },
-  {
-    url: '/models/worlds/abandoned_city/props/dumpster-v1-lod0.glb',
-    x: -11.4,
-    z: -0.6,
-    rotY: 0.18,
+    url: `${AC_BASE}/props/dumpster-v1-lod0.glb`,
+    x: -11.6,
+    z: 0.6,
+    rotY: 0.22,
     targetHeight: 1.42,
     collide: true,
   },
-
-  // === ZONE 3: Military Checkpoint, Tank Wreck & Watchtower Terminus (Z = +13 .. +30) ===
   {
-    url: '/models/worlds/abandoned_city/buildings/military-checkpoint.glb',
+    url: `${AC_BASE}/props/wooden-military-crate.glb`,
+    x: -6.6,
+    z: 6.4,
+    rotY: 0.18,
+    targetHeight: 1.04,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/wooden-military-crate.glb`,
+    x: 10.8,
+    z: 9.8,
+    rotY: -0.35,
+    targetHeight: 1.06,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
+    x: 7.4,
+    z: 2.2,
+    rotY: 0.8,
+    targetHeight: 1.0,
+    collide: true,
+  },
+  {
+    url: `${AC_BASE}/props/explosive-barrel-v1-lod0.glb`,
+    x: -7.1,
+    z: 10.2,
+    rotY: 1.2,
+    targetHeight: 1.0,
+    collide: true,
+  },
+
+  // ==================== ZONE 3: CHECKPOINT, TANKS & DUAL WATCHTOWERS (Z = +13 .. +28) ====================
+  {
+    url: `${AC_BASE}/buildings/military-checkpoint.glb`,
     x: 0.0,
-    z: 25.0,
+    z: 24.5,
     rotY: Math.PI,
-    targetHeight: 5.4,
+    targetHeight: 5.5,
     collide: true,
     colliderShrink: 0.1,
-    interiorLight: { ox: 0, oy: 3.1, oz: -2.4, color: 0xffa452, intensity: 8.0, distance: 16 },
+    interiorLight: { ox: 0, oy: 3.1, oz: -2.4, color: 0xffa452, intensity: 8.5, distance: 16 },
   },
+  // Two iconic scrap watchtowers visible along skyline!
   {
-    url: '/models/worlds/abandoned_city/buildings/watchtower-scrap-v1-lod0.glb',
-    x: 12.2,
-    z: 20.8,
+    url: `${AC_BASE}/buildings/watchtower-scrap-v1-lod0.glb`,
+    x: 9.8,
+    z: 18.2,
     rotY: -2.35,
-    targetHeight: 11.4,
+    targetHeight: 11.8,
     collide: true,
     colliderShrink: 0.2,
-    interiorLight: { ox: -1.2, oy: 7.4, oz: -1.2, color: 0xffd28a, intensity: 7.0, distance: 18 },
+    interiorLight: { ox: -1.1, oy: 7.4, oz: -1.1, color: 0xffd28a, intensity: 7.5, distance: 18 },
   },
-  // Real heavy military tank wreck defending checkpoint left flank!
+  {
+    url: `${AC_BASE}/buildings/watchtower-scrap-v1-lod0.glb`,
+    x: -10.8,
+    z: 22.8,
+    rotY: 2.15,
+    targetHeight: 11.0,
+    collide: true,
+    colliderShrink: 0.2,
+  },
+  // Heavy military tanks defending the checkpoint flanks (BOTH native GLB/JPEG!)
   {
     url: '/models/worlds/ruins_valley/tank_wreck.glb',
-    x: -4.8,
-    z: 16.6,
+    x: -5.0,
+    z: 16.2,
     rotY: 0.68,
     targetHeight: 2.55,
     collide: true,
     colliderShrink: 0.16,
   },
   {
-    url: '/models/worlds/abandoned_city/vehicles/armored-black-suv.glb',
-    x: 4.0,
-    z: 16.2,
+    url: `${AC_BASE}/vehicles/battle-tank.glb`,
+    x: 5.2,
+    z: 16.0,
+    rotY: -2.45,
+    targetHeight: 2.6,
+    collide: true,
+    colliderShrink: 0.16,
+  },
+  {
+    url: `${AC_BASE}/vehicles/armored-black-suv.glb`,
+    x: 2.4,
+    z: 11.4,
     rotY: -0.35,
     targetHeight: 1.88,
     collide: true,
     colliderShrink: 0.12,
   },
+  // Chain-link catch fences securing the checkpoint perimeter
   {
-    url: '/models/worlds/abandoned_city/props/catch-fence-v1-lod0.glb',
-    x: -9.6,
+    url: `${AC_BASE}/props/catch-fence-v1-lod0.glb`,
+    x: -9.4,
     z: 19.6,
     rotY: 0.05,
-    targetHeight: 2.8,
+    targetHeight: 2.85,
     collide: true,
   },
   {
-    url: '/models/worlds/abandoned_city/props/catch-fence-v1-lod0.glb',
-    x: -13.4,
+    url: `${AC_BASE}/props/catch-fence-v1-lod0.glb`,
+    x: -13.2,
     z: 19.6,
     rotY: -0.04,
-    targetHeight: 2.8,
+    targetHeight: 2.85,
     collide: true,
   },
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: -1.2, z: 14.5, rotY: 0.05, targetHeight: 1.08, collide: true },
-  { url: '/models/worlds/battlefield/roads/construction-barrier.glb', x: 1.8, z: 19.2, rotY: -0.1, targetHeight: 1.08, collide: true },
-
-  // Street lamps along uneven sidewalk curbs (clear of camera!)
-  { url: '/models/worlds/urban_base/roads/light-curved-cross.glb', x: -7.6, z: -11.2, rotY: 0, targetHeight: 5.4, collide: false },
-  { url: '/models/worlds/urban_base/roads/light-curved-cross.glb', x: 7.6, z: -2.0, rotY: Math.PI, targetHeight: 5.4, collide: false },
-  { url: '/models/worlds/urban_base/roads/light-curved-cross.glb', x: -7.6, z: 13.0, rotY: 0, targetHeight: 5.4, collide: false },
-  { url: '/models/worlds/urban_base/roads/light-curved-cross.glb', x: 7.6, z: 15.2, rotY: Math.PI, targetHeight: 5.4, collide: false },
-  // Tire debris & rusted barrels near wrecks
-  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: -3.2, z: -7.0, rotY: 0.4, targetHeight: 0.62, collide: false, castShadow: false },
-  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: 2.2, z: 6.8, rotY: 1.7, targetHeight: 0.58, collide: false, castShadow: false },
-  { url: '/models/worlds/battlefield/survival/barrel.glb', x: 7.4, z: 2.0, rotY: 0, targetHeight: 1.0, collide: true, skinKind: 'rust' },
-  { url: '/models/worlds/battlefield/survival/barrel-open.glb', x: -7.2, z: 10.2, rotY: 0.9, targetHeight: 0.98, collide: true, skinKind: 'rust' },
-  { url: '/models/worlds/battlefield/survival/barrel.glb', x: -12.6, z: -5.4, rotY: 0.5, targetHeight: 1.0, collide: true, skinKind: 'rust' },
-  { url: '/models/worlds/battlefield/survival/crate-large.glb', x: 11.4, z: 9.6, rotY: 0.3, targetHeight: 1.15, collide: true, skinKind: 'crate' },
+  // Extra tire debris
+  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: -2.8, z: -7.2, rotY: 0.4, targetHeight: 0.62, collide: false, castShadow: false },
+  { url: '/models/worlds/battlefield/vehicles/debris-tire.glb', x: 2.1, z: 6.8, rotY: 1.7, targetHeight: 0.58, collide: false, castShadow: false },
 ];
 
 /**
- * STAGE 2 — DEFERRED MID/FAR BACKGROUND, OVERGROWN NATURE & SILHOUETTE DEPTH
+ * STAGE 2 — DEFERRED REAL DAMAGED SKYLINE, TREES, CLIFFS & MOUNTAINS
+ * ZERO clean white Kenney modular towers or houses!
  */
 const DEFERRED_PLACEMENTS: CityPlacement[] = [
-  // Overgrown ivy & weeds breaking through cracked sidewalks & ruins
-  { url: '/models/worlds/abandoned_city/nature/creeping-ivy-v1-lod0.glb', x: -11.4, z: -12.5, rotY: 1.57, targetHeight: 3.2, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/creeping-ivy-v1-lod0.glb', x: 11.2, z: 2.6, rotY: -1.57, targetHeight: 3.3, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/cattail-clump-v1-lod0.glb', x: -7.8, z: -6.2, rotY: 0.4, targetHeight: 1.25, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/cattail-clump-v1-lod0.glb', x: 7.9, z: 7.6, rotY: 1.8, targetHeight: 1.35, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/cattail-clump-v1-lod0.glb', x: -7.9, z: 16.0, rotY: 2.4, targetHeight: 1.2, castShadow: false },
-  // Weathered boulders along ruined alley edges
-  { url: '/models/worlds/abandoned_city/nature/weathered-boulder.glb', x: -13.2, z: -1.0, rotY: 0.6, targetHeight: 1.45, collide: true, lodHideDist: 55, lodProxyColor: 0x6f6252 },
-  { url: '/models/worlds/abandoned_city/nature/weathered-boulder.glb', x: 12.8, z: 10.6, rotY: 2.1, targetHeight: 1.5, collide: true, lodHideDist: 55, lodProxyColor: 0x6f6252 },
-  { url: '/models/worlds/abandoned_city/nature/weathered-boulder.glb', x: -10.8, z: 23.2, rotY: 1.3, targetHeight: 1.85, collide: false },
-  // Dry dead trees framing mid-distance silhouette
-  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -14.2, z: -6.4, rotY: 0.7, targetHeight: 6.8, castShadow: false, lodHideDist: 62, lodProxyColor: 0x4b3f33 },
-  { url: '/models/worlds/combat_forest/DeadTree.glb', x: 12.4, z: -7.8, rotY: 2.1, targetHeight: 7.2, castShadow: false, lodHideDist: 62, lodProxyColor: 0x4b3f33 },
-  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -15.8, z: 22.8, rotY: 1.4, targetHeight: 7.8, castShadow: false, lodHideDist: 62, lodProxyColor: 0x4b3f33 },
-  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 16.5, z: 13.5, rotY: 0.5, targetHeight: 8.2, castShadow: false, lodHideDist: 66, lodProxyColor: 0x483c2f },
-  // Mid/far background silhouette buildings (lightweight modular towers strictly FAR from camera!)
-  { url: '/models/worlds/urban_base/modular/building-sample-tower-a.glb', x: -24.5, z: 28.0, rotY: 0.25, targetHeight: 16.0, castShadow: false, lodHideDist: 75, lodProxyColor: 0x5c5347 },
-  { url: '/models/worlds/urban_base/modular/building-sample-tower-b.glb', x: 24.0, z: 30.0, rotY: -0.35, targetHeight: 17.5, castShadow: false, lodHideDist: 75, lodProxyColor: 0x554d42 },
-  { url: '/models/worlds/urban_base/modular/building-sample-tower-c.glb', x: -11.0, z: 39.0, rotY: 0.1, targetHeight: 19.0, castShadow: false, lodHideDist: 82, lodProxyColor: 0x524b42 },
-  { url: '/models/worlds/urban_base/modular/building-sample-tower-a.glb', x: 12.5, z: 42.0, rotY: -0.18, targetHeight: 18.0, castShadow: false, lodHideDist: 82, lodProxyColor: 0x4f4840 },
-  { url: '/models/worlds/urban_base/modular/building-sample-house-a.glb', x: -26.0, z: 1.5, rotY: Math.PI / 2, targetHeight: 7.5, castShadow: false },
-  { url: '/models/worlds/urban_base/modular/building-sample-house-b.glb', x: 25.0, z: -12.0, rotY: -Math.PI / 2, targetHeight: 7.2, castShadow: false },
-  { url: '/models/worlds/urban_base/modular/building-sample-tower-b.glb', x: 0.0, z: -36.0, rotY: 0, targetHeight: 13.5, castShadow: false },
-  // Distant mountain ridges & peaks creating monumental horizon depth
-  { url: '/models/worlds/abandoned_city/nature/mountain-ridge.glb', x: -34.0, z: 66.0, rotY: 0.28, targetHeight: 28.0, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/mountain-peak.glb', x: 4.0, z: 74.0, rotY: -0.45, targetHeight: 36.0, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/mountain-ridge.glb', x: 40.0, z: 62.0, rotY: -0.58, targetHeight: 26.0, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/mountain-peak.glb', x: -46.0, z: 18.0, rotY: 1.4, targetHeight: 24.0, castShadow: false },
-  { url: '/models/worlds/abandoned_city/nature/mountain-ridge.glb', x: 48.0, z: 12.0, rotY: -1.52, targetHeight: 23.0, castShadow: false },
+  // More real damaged apartment buildings framing the rear & far skyline!
+  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: 15.6, z: 17.5, rotY: -Math.PI * 0.52, targetHeight: 14.5, castShadow: false, lodHideDist: 82, lodProxyColor: 0x564c42 },
+  { url: `${AC_BASE}/buildings/mint-night-abandoned-apartment-building.glb`, x: -16.2, z: 16.5, rotY: Math.PI * 0.48, targetHeight: 14.2, castShadow: false, lodHideDist: 82, lodProxyColor: 0x4c544f },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -14.2, z: 31.8, rotY: 0.16, targetHeight: 17.0, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4e4841 },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 14.8, z: 32.5, rotY: -0.22, targetHeight: 16.5, castShadow: false, lodHideDist: 86, lodProxyColor: 0x4a443d },
+  { url: `${AC_BASE}/buildings/abandoned-apartment-building.glb`, x: -1.5, z: 42.0, rotY: Math.PI, targetHeight: 18.5, castShadow: false, lodHideDist: 92, lodProxyColor: 0x4a433b },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: -15.5, z: -24.5, rotY: 0.3, targetHeight: 13.5, castShadow: false },
+  { url: `${AC_BASE}/buildings/apartment-block-v2-lod0.glb`, x: 16.0, z: -23.5, rotY: -0.35, targetHeight: 13.0, castShadow: false },
+
+  // Overgrown ivy & dry weeds along cracked sidewalks & ruined facades
+  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: -10.8, z: -11.4, rotY: 1.57, targetHeight: 3.3, castShadow: false },
+  { url: `${AC_BASE}/nature/creeping-ivy-v1-lod0.glb`, x: 10.6, z: -1.2, rotY: -1.57, targetHeight: 3.4, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -7.6, z: -6.8, rotY: 0.4, targetHeight: 1.28, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: 7.7, z: 7.4, rotY: 1.8, targetHeight: 1.38, castShadow: false },
+  { url: `${AC_BASE}/nature/cattail-clump-v1-lod0.glb`, x: -7.8, z: 15.8, rotY: 2.4, targetHeight: 1.25, castShadow: false },
+
+  // Weathered boulders along broken alley flanks
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -13.0, z: -0.8, rotY: 0.6, targetHeight: 1.55, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 12.6, z: 10.8, rotY: 2.1, targetHeight: 1.6, collide: true, lodHideDist: 58, lodProxyColor: 0x625546 },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: -10.8, z: 23.2, rotY: 1.3, targetHeight: 1.95, collide: false },
+  { url: `${AC_BASE}/nature/weathered-boulder.glb`, x: 9.2, z: -16.2, rotY: 0.9, targetHeight: 1.4, collide: false },
+
+  // Real imported trees + dead/twisted trees
+  { url: `${AC_BASE}/nature/old-oak-tree.glb`, x: -13.2, z: -5.8, rotY: 0.7, targetHeight: 7.8, castShadow: false, lodHideDist: 68, lodProxyColor: 0x3f3c2d },
+  { url: `${AC_BASE}/nature/italian-cypress-tree.glb`, x: 12.2, z: -7.8, rotY: 2.1, targetHeight: 9.2, castShadow: false, lodHideDist: 68, lodProxyColor: 0x31382a },
+  { url: '/models/worlds/combat_forest/DeadTree.glb', x: -16.0, z: 22.8, rotY: 1.4, targetHeight: 7.8, castShadow: false, lodHideDist: 64, lodProxyColor: 0x4b3f33 },
+  { url: '/models/worlds/combat_forest/TwistedTree.glb', x: 16.5, z: 13.5, rotY: 0.5, targetHeight: 8.4, castShadow: false, lodHideDist: 68, lodProxyColor: 0x483c2f },
+
+  // Real cliff faces & distant mountain ridges/peaks framing the horizon!
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: -30.0, z: 42.0, rotY: 0.42, targetHeight: 18.0, castShadow: false },
+  { url: `${AC_BASE}/nature/cliff-face-v1-lod0.glb`, x: 30.0, z: 44.0, rotY: -0.46, targetHeight: 19.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: -34.0, z: 66.0, rotY: 0.28, targetHeight: 28.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: 4.0, z: 74.0, rotY: -0.45, targetHeight: 36.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 40.0, z: 62.0, rotY: -0.58, targetHeight: 26.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-peak.glb`, x: -46.0, z: 18.0, rotY: 1.4, targetHeight: 24.0, castShadow: false },
+  { url: `${AC_BASE}/nature/mountain-ridge.glb`, x: 48.0, z: 12.0, rotY: -1.52, targetHeight: 23.0, castShadow: false },
 ];
 
 export const ABANDONED_CITY_COVER_HINTS: MissionCoverHint[] = [
-  // Zone 1 Entry Barriers & Cars
-  { x: -2.9, z: -14.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: 2.9, z: -13.6, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: -5.4, z: -9.4, normalX: 0, normalZ: -1, width: 2.8, height: 1.2, kind: 'vehicle' },
-  { x: 4.8, z: -8.0, normalX: 0, normalZ: -1, width: 3.1, height: 1.18, kind: 'vehicle' },
+  // Zone 1 Foreground rusty barricade plates, crates & wrecked trucks
+  { x: -2.6, z: -14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: 2.6, z: -14.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: -3.7, z: -11.0, normalX: 0, normalZ: -1, width: 2.9, height: 1.22, kind: 'vehicle' },
+  { x: 4.1, z: -11.6, normalX: 0, normalZ: -1, width: 3.1, height: 1.2, kind: 'vehicle' },
   // Zone 2 Avenue Advance & Side Alleys
-  { x: 0.0, z: -2.2, normalX: 0, normalZ: -1, width: 3.2, height: 1.12, kind: 'barrier' },
-  { x: -9.8, z: -2.8, normalX: 0.2, normalZ: -1, width: 2.6, height: 1.06, kind: 'barrier' },
-  { x: -5.2, z: 1.2, normalX: 0, normalZ: -1, width: 2.8, height: 1.2, kind: 'vehicle' },
-  { x: 3.8, z: 3.1, normalX: -0.25, normalZ: -1, width: 3.4, height: 1.25, kind: 'vehicle' },
-  { x: -2.6, z: 6.8, normalX: 0, normalZ: -1, width: 2.6, height: 1.06, kind: 'barrier' },
-  { x: 6.6, z: -1.8, normalX: -0.15, normalZ: -1, width: 2.8, height: 1.1, kind: 'barrier' },
-  { x: 9.8, z: 12.2, normalX: -0.2, normalZ: -1, width: 2.6, height: 1.06, kind: 'barrier' },
-  // Zone 3 Checkpoint Assault Cover
-  { x: -1.2, z: 14.5, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
-  { x: -4.8, z: 15.0, normalX: 0.1, normalZ: -1, width: 3.2, height: 1.25, kind: 'vehicle' },
-  { x: 4.0, z: 14.8, normalX: -0.1, normalZ: -1, width: 2.9, height: 1.2, kind: 'vehicle' },
-  { x: 1.8, z: 19.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: 0.0, z: -3.0, normalX: 0, normalZ: -1, width: 3.2, height: 1.12, kind: 'barrier' },
+  { x: -9.8, z: -2.8, normalX: 0.2, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
+  { x: -4.8, z: 0.6, normalX: 0, normalZ: -1, width: 2.8, height: 1.22, kind: 'vehicle' },
+  { x: 3.9, z: 3.1, normalX: -0.25, normalZ: -1, width: 3.4, height: 1.25, kind: 'vehicle' },
+  { x: -2.4, z: 6.8, normalX: 0, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
+  { x: 6.4, z: -1.4, normalX: -0.15, normalZ: -1, width: 2.8, height: 1.1, kind: 'barrier' },
+  { x: 9.8, z: 12.2, normalX: -0.2, normalZ: -1, width: 2.6, height: 1.08, kind: 'barrier' },
+  // Zone 3 Checkpoint Assault Cover (behind tanks & rusty barricades)
+  { x: -1.2, z: 14.2, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
+  { x: -5.0, z: 14.8, normalX: 0.1, normalZ: -1, width: 3.2, height: 1.25, kind: 'vehicle' },
+  { x: 5.2, z: 14.6, normalX: -0.1, normalZ: -1, width: 3.1, height: 1.22, kind: 'vehicle' },
+  { x: 1.8, z: 18.8, normalX: 0, normalZ: -1, width: 2.9, height: 1.08, kind: 'barrier' },
 ];
 
 export const ABANDONED_CITY_BARRELS: DestructibleBarrelDef[] = [
-  { x: 3.4, z: -4.8 },
-  { x: -3.2, z: 3.6 },
-  { x: 2.8, z: 9.8 },
-  { x: -2.0, z: 16.2 },
+  { x: 2.9, z: -6.4 },
+  { x: -3.0, z: 3.8 },
+  { x: 2.6, z: 9.4 },
+  { x: -2.0, z: 16.0 },
 ];
 
 export const ABANDONED_CITY_ENEMIES: SectorEnemyDef[] = [
-  { archetype: 'swat', role: 'armed', x: -3.5, z: -4.0, tactic: 'cover' },
-  { archetype: 'swat', role: 'armed', x: 3.8, z: -3.2, tactic: 'suppress' },
-  { archetype: 'riot', role: 'melee', x: 0.2, z: -1.0, tactic: 'rush' },
-  { archetype: 'female_scifi', role: 'armed', x: -5.4, z: 9.0, tactic: 'flank' },
-  { archetype: 'sniper', role: 'armed', x: 2.4, z: 18.0, tactic: 'cover' },
-  { archetype: 'space_marine', role: 'armed', x: 0.0, z: 13.8, tactic: 'suppress' },
+  { archetype: 'swat', role: 'armed', x: -3.2, z: -4.2, tactic: 'cover' },
+  { archetype: 'swat', role: 'armed', x: 3.6, z: -3.5, tactic: 'suppress' },
+  { archetype: 'riot', role: 'melee', x: 0.2, z: -1.2, tactic: 'rush' },
+  { archetype: 'female_scifi', role: 'armed', x: -5.4, z: 8.6, tactic: 'flank' },
+  { archetype: 'sniper', role: 'armed', x: -1.8, z: 13.8, tactic: 'cover' },
+  { archetype: 'space_marine', role: 'armed', x: 0.0, z: 16.5, tactic: 'suppress' },
 ];
 
 /**
- * Replaces heavy KHR_materials_transmission glass passes with lightweight tinted PBR glass
- * so Android WebGL avoids an extra full-scene transmission render pass per frame!
+ * Safely optimizes genuine glass materials (replacing expensive KHR_materials_transmission
+ * full-scene render pass on Android) WITHOUT ever turning solid corrugated metal/truck bodies transparent!
+ * Also weathers untextured shiny white vehicle paints into dusty war-torn colors.
  */
-function optimizeVehicleGlassMaterial(mat: THREE.Material): THREE.Material {
+function prepareRealAssetMaterial(mat: THREE.Material, weatherPaint?: number): THREE.Material {
+  const std = mat as THREE.MeshStandardMaterial;
   const phys = mat as THREE.MeshPhysicalMaterial;
-  if (phys.isMeshPhysicalMaterial && phys.transmission > 0.01) {
+  const name = (mat.name || '').toLowerCase();
+  const isGlassName = /glass|window|clear|windshield|lamp|beacon|screen/.test(name);
+  const hasTexture = Boolean(std.map);
+
+  if (!hasTexture && phys.isMeshPhysicalMaterial && phys.transmission > 0.2 && isGlassName) {
     const fastGlass = phys.clone();
     fastGlass.transmission = 0;
     fastGlass.transparent = true;
-    fastGlass.opacity = Math.min(0.46, Math.max(0.26, 1 - phys.transmission * 0.58));
+    fastGlass.opacity = Math.min(0.46, Math.max(0.28, 1 - phys.transmission * 0.56));
     fastGlass.roughness = Math.min(0.22, phys.roughness || 0.14);
     fastGlass.metalness = Math.max(0.22, phys.metalness || 0.25);
     fastGlass.depthWrite = false;
     return fastGlass;
   }
+
+  // If a solid textured material (e.g. corrugated fence) accidentally flagged transmission in export,
+  // disable transmission so it renders 100% opaque with its real PBR rust texture!
+  if (phys.isMeshPhysicalMaterial && phys.transmission > 0 && hasTexture && !isGlassName) {
+    const opaqueFix = phys.clone();
+    opaqueFix.transmission = 0;
+    opaqueFix.transparent = false;
+    opaqueFix.opacity = 1;
+    opaqueFix.depthWrite = true;
+    return opaqueFix;
+  }
+
+  // Weather untextured shiny body paints on city vehicles so delivery-van/taxi/bus never look brand-new white
+  if (weatherPaint !== undefined && !hasTexture && name.includes('paint_body') && std.isMeshStandardMaterial) {
+    const dusty = std.clone();
+    dusty.color.setHex(weatherPaint);
+    dusty.roughness = 0.82;
+    dusty.metalness = 0.22;
+    if ((dusty as THREE.MeshPhysicalMaterial).clearcoat !== undefined) {
+      (dusty as THREE.MeshPhysicalMaterial).clearcoat = 0.08;
+    }
+    return dusty;
+  }
+
   return mat;
 }
 
@@ -395,7 +588,6 @@ function placeNormalizedModel(
   targetGroup: THREE.Group,
   colliders: THREE.Box3[],
   isMobile: boolean,
-  textures: { rust?: THREE.Texture | null; crate?: THREE.Texture | null },
 ): number {
   const inst = proto.clone(true);
   const wantShadow = def.castShadow !== false && !isMobile ? true : def.castShadow === true && def.targetHeight >= 1.0;
@@ -403,24 +595,10 @@ function placeNormalizedModel(
   inst.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    if (def.skinKind === 'rust') {
-      m.material = new THREE.MeshStandardMaterial({
-        map: textures.rust ?? undefined,
-        color: textures.rust ? 0xbd9d82 : 0x5c4636,
-        roughness: 0.72,
-        metalness: 0.48,
-      });
-    } else if (def.skinKind === 'crate') {
-      m.material = new THREE.MeshStandardMaterial({
-        map: textures.crate ?? undefined,
-        color: textures.crate ? 0xd8c9a8 : 0x7a6544,
-        roughness: 0.88,
-        metalness: 0.06,
-      });
-    } else if (Array.isArray(m.material)) {
-      m.material = m.material.map(optimizeVehicleGlassMaterial);
+    if (Array.isArray(m.material)) {
+      m.material = m.material.map((mt) => prepareRealAssetMaterial(mt, def.weatherUntexturedPaint));
     } else if (m.material) {
-      m.material = optimizeVehicleGlassMaterial(m.material);
+      m.material = prepareRealAssetMaterial(m.material, def.weatherUntexturedPaint);
     }
     m.castShadow = wantShadow;
     m.receiveShadow = true;
@@ -451,7 +629,6 @@ function placeNormalizedModel(
     pivot.add(inst);
     lod.addLevel(pivot, 0);
 
-    // Lightweight distant silhouette proxy (12 triangles!)
     const sizeVec = new THREE.Vector3();
     rawBox.getSize(sizeVec);
     const proxy = new THREE.Mesh(
@@ -471,7 +648,6 @@ function placeNormalizedModel(
     pivot.updateMatrixWorld(true);
   }
 
-  // Optional subtle interior/watchtower practical light (no shadows for Android FPS)
   if (def.interiorLight && !isMobile) {
     const pl = new THREE.PointLight(
       def.interiorLight.color,
@@ -527,90 +703,119 @@ export async function buildAbandonedCityLevel(
   let deferredModels = 0;
   let lodGroups = 0;
 
-  const baseTex = '/models/worlds/abandoned_city/tex';
+  const tex = `${AC_BASE}/tex`;
+  const barTex = '/models/worlds/battlefield/barricade_tex';
 
-  // 1) Load real PBR textures in parallel (albedo sRGB + normal/roughness linear)
+  // 1) Load real PBR textures (AmbientCG Road001, PavingStones150, Concrete012, Bricks066, Ground037,
+  //    Textures_Barricade_30mo, and Valle Morta masonry/rubble/rust/gravel maps!)
   const [
-    asphaltCol,
-    asphaltNrm,
-    cobbleCol,
-    cobbleNrm,
-    cobbleArh,
-    dirtCol,
-    dirtNrm,
+    roadCol,
+    roadNrm,
+    roadRgh,
+    pavingCol,
+    pavingNrm,
+    pavingRgh,
+    curbCol,
+    curbNrm,
+    curbRgh,
+    earthCol,
+    earthNrm,
     gravelCol,
     gravelNrm,
     rubbleCol,
     rubbleNrm,
-    concreteCol,
-    concreteNrm,
-    concreteArh,
-    grassCol,
-    rustCol,
+    bricksCol,
+    bricksNrm,
+    bricksRgh,
+    bricksDarkCol,
+    bricksDarkNrm,
+    stoneCol,
+    stoneNrm,
+    stoneArh,
     plasterCol,
     plasterNrm,
-    crateTex,
+    rustCol,
+    rustNrm,
+    rustArh,
+    barricadeAlb,
+    barricadeNrm,
+    barricadeRgh,
+    grassCol,
   ] = await Promise.all([
-    deps.loadTilingTexture('/models/worlds/urban_base/tex/asphalt_col.jpg', 2, maxAnisotropy, true),
-    deps.loadTilingTexture('/models/worlds/urban_base/tex/asphalt_nrm.jpg', 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/cobblestone_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/cobblestone_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/cobblestone_arh.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/dirt_mud_col.jpg`, 14, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/dirt_mud_nrm.jpg`, 14, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/gravel_road_col.jpg`, 6, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/gravel_road_nrm.jpg`, 6, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/rubble_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/rubble_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/concrete_old_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/concrete_old_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/concrete_old_arh.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture(`${baseTex}/grass_ground_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/rust_metal_col.jpg`, 1, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/plaster_damaged_col.jpg`, 2, maxAnisotropy, true),
-    deps.loadTilingTexture(`${baseTex}/plaster_damaged_nrm.jpg`, 2, maxAnisotropy, false),
-    deps.loadTilingTexture('/models/worlds/battlefield/ruin/crate.jpg', 1, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/road_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/road_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/road_rgh.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/paving_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/paving_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/paving_rgh.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/curb_concrete_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/curb_concrete_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/curb_concrete_rgh.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/earth_col.jpg`, 14, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/earth_nrm.jpg`, 14, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/gravel_road_col.jpg`, 6, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/gravel_road_nrm.jpg`, 6, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/rubble_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/rubble_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/bricks_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/bricks_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/bricks_rgh.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/bricks_dark_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/bricks_dark_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/stone_masonry_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/stone_masonry_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/stone_masonry_arh.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/plaster_damaged_col.jpg`, 2, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/plaster_damaged_nrm.jpg`, 2, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/rust_metal_col.jpg`, 1, maxAnisotropy, true),
+    deps.loadTilingTexture(`${tex}/rust_metal_nrm.jpg`, 1, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/rust_metal_arh.jpg`, 1, maxAnisotropy, false),
+    deps.loadTilingTexture(`${barTex}/albedo.jpg`, 1, maxAnisotropy, true),
+    deps.loadTilingTexture(`${barTex}/normal.jpg`, 1, maxAnisotropy, false),
+    deps.loadTilingTexture(`${barTex}/roughness.jpg`, 1, maxAnisotropy, false),
+    deps.loadTilingTexture(`${tex}/grass_ground_col.jpg`, 2, maxAnisotropy, true),
   ]);
 
-  if (asphaltCol) asphaltCol.repeat.set(2.4, 14);
-  if (asphaltNrm) asphaltNrm.repeat.set(2.4, 14);
-  if (cobbleCol) cobbleCol.repeat.set(1.8, 18);
-  if (cobbleNrm) cobbleNrm.repeat.set(1.8, 18);
-  if (cobbleArh) cobbleArh.repeat.set(1.8, 18);
-  if (gravelCol) gravelCol.repeat.set(2.5, 16);
-  if (gravelNrm) gravelNrm.repeat.set(2.5, 16);
+  if (roadCol) roadCol.repeat.set(1.0, 6.2);
+  if (roadNrm) roadNrm.repeat.set(1.0, 6.2);
+  if (roadRgh) roadRgh.repeat.set(1.0, 6.2);
+  if (pavingCol) pavingCol.repeat.set(1.4, 14);
+  if (pavingNrm) pavingNrm.repeat.set(1.4, 14);
+  if (pavingRgh) pavingRgh.repeat.set(1.4, 14);
+  if (gravelCol) gravelCol.repeat.set(3.2, 16);
+  if (gravelNrm) gravelNrm.repeat.set(3.2, 16);
 
-  // 2) Varied Multi-Surface Ground Layers (NO flat single-texture plane!)
-  // 2a. Expansive outer dusty desert/dirt basin reaching distant mountains
-  const basinGeo = new THREE.PlaneGeometry(175, 175);
+  // 2) Multi-Surface Ground Layers (ZERO flat uniform ground!)
+  // 2a. Expansive outer dirt & rock basin reaching distant cliffs/mountains
+  const basinGeo = new THREE.PlaneGeometry(180, 180);
   basinGeo.rotateX(-Math.PI / 2);
   const basinMesh = new THREE.Mesh(
     basinGeo,
     new THREE.MeshStandardMaterial({
-      map: dirtCol ?? undefined,
-      normalMap: dirtNrm ?? undefined,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      color: dirtCol ? 0xc2ab8d : 0x76654e,
+      map: earthCol ?? undefined,
+      normalMap: earthNrm ?? undefined,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      color: earthCol ? 0xb59c7c : 0x5c4d3a,
       roughness: 0.96,
       metalness: 0.02,
     }),
   );
-  basinMesh.position.set(0, -0.04, 16);
+  basinMesh.position.set(0, -0.05, 16);
   basinMesh.receiveShadow = true;
   basinMesh.userData.isGroundFloor = true;
   basinMesh.userData.proceduralWorldProp = true;
   targetGroup.add(basinMesh);
 
-  // 2b. Gravel road shoulders flanking the broken asphalt street
-  const shoulderGeo = new THREE.PlaneGeometry(28, 66);
+  // 2b. Gravel & crushed rubble shoulders flanking the asphalt avenue
+  const shoulderGeo = new THREE.PlaneGeometry(29, 68);
   shoulderGeo.rotateX(-Math.PI / 2);
   const shoulderMesh = new THREE.Mesh(
     shoulderGeo,
     new THREE.MeshStandardMaterial({
       map: gravelCol ?? undefined,
       normalMap: gravelNrm ?? undefined,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      color: gravelCol ? 0xc8b599 : 0x786a56,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      color: gravelCol ? 0xb6a288 : 0x675b49,
       roughness: 0.95,
       metalness: 0.03,
       polygonOffset: true,
@@ -623,18 +828,19 @@ export async function buildAbandonedCityLevel(
   shoulderMesh.userData.proceduralWorldProp = true;
   targetGroup.add(shoulderMesh);
 
-  // 2c. Main Cracked Old Asphalt Avenue (11.2m wide, 62m long)
+  // 2c. Main Damaged Asphalt Street (real Road001_2K-JPG!)
   const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltCol ?? undefined,
-    normalMap: asphaltNrm ?? undefined,
-    normalScale: new THREE.Vector2(0.9, 0.9),
-    color: asphaltCol ? 0xa39b8e : 0x3b3d42,
-    roughness: 0.88,
+    map: roadCol ?? undefined,
+    normalMap: roadNrm ?? undefined,
+    roughnessMap: roadRgh ?? undefined,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    color: roadCol ? 0x999084 : 0x35373b,
+    roughness: roadRgh ? 1.0 : 0.88,
     metalness: 0.06,
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
-  const roadGeo = new THREE.PlaneGeometry(11.2, 62);
+  const roadGeo = new THREE.PlaneGeometry(10.4, 62);
   roadGeo.rotateX(-Math.PI / 2);
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.position.set(0, 0.0, 4);
@@ -643,61 +849,62 @@ export async function buildAbandonedCityLevel(
   roadMesh.userData.proceduralWorldProp = true;
   targetGroup.add(roadMesh);
 
-  // 2d. Connected Cross-Alley Spur Roads (West Z=-3.0 & East Z=+11.8) for real flanking gameplay!
+  // 2d. Connected West & East Cross-Alleys (real asphalt!)
+  const alleyMat = roadMat.clone();
   const addSideAlley = (cx: number, cz: number, lengthX: number, widthZ: number) => {
     const aGeo = new THREE.PlaneGeometry(lengthX, widthZ);
     aGeo.rotateX(-Math.PI / 2);
-    const aMesh = new THREE.Mesh(aGeo, roadMat);
-    aMesh.position.set(cx, 0.005, cz);
+    const aMesh = new THREE.Mesh(aGeo, alleyMat);
+    aMesh.position.set(cx, 0.006, cz);
     aMesh.receiveShadow = true;
     aMesh.userData.isGroundFloor = true;
     aMesh.userData.proceduralWorldProp = true;
     targetGroup.add(aMesh);
   };
-  addSideAlley(-12.5, -3.0, 14.5, 6.2); // West side alley opening
-  addSideAlley(12.5, 11.8, 14.5, 6.2); // East side alley opening
+  addSideAlley(-12.5, -2.9, 15.0, 6.2); // West side alley opening
+  addSideAlley(12.5, 11.6, 15.0, 6.2);  // East side alley opening
 
-  // 2e. Eroded Stone / Cobblestone Sidewalks (split cleanly around the two side alley openings!)
+  // 2e. CLEARLY RAISED PAVED SIDEWALKS (+0.18m, real PavingStones150_1K-JPG!)
   const swMat = new THREE.MeshStandardMaterial({
-    map: cobbleCol ?? concreteCol ?? undefined,
-    normalMap: cobbleNrm ?? concreteNrm ?? undefined,
-    roughnessMap: cobbleArh ?? undefined,
-    normalScale: new THREE.Vector2(0.8, 0.8),
-    color: cobbleCol ? 0xc2b7a5 : 0x6f675b,
-    roughness: cobbleArh ? 1.0 : 0.92,
+    map: pavingCol ?? undefined,
+    normalMap: pavingNrm ?? undefined,
+    roughnessMap: pavingRgh ?? undefined,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    color: pavingCol ? 0xb8a995 : 0x6f6659,
+    roughness: pavingRgh ? 1.0 : 0.92,
     metalness: 0.04,
   });
-  const addSidewalkSeg = (x: number, zMin: number, zMax: number, height = 0.09) => {
+  const addSidewalkSeg = (x: number, zMin: number, zMax: number, height = 0.18) => {
     const len = zMax - zMin;
     const cz = (zMin + zMax) * 0.5;
-    const sw = new THREE.Mesh(new THREE.BoxGeometry(3.8, height + 0.02, len), swMat);
-    sw.position.set(x, height * 0.5 - 0.01, cz);
+    const sw = new THREE.Mesh(new THREE.BoxGeometry(3.8, height + 0.04, len), swMat);
+    sw.position.set(x, height * 0.5 - 0.02, cz);
     sw.receiveShadow = true;
-    sw.castShadow = false;
+    sw.castShadow = !isMobile;
     sw.userData.isGroundFloor = true;
     sw.userData.proceduralWorldProp = true;
     targetGroup.add(sw);
     elevatedSurfaces.push({ minX: x - 1.9, maxX: x + 1.9, minZ: zMin, maxZ: zMax, topY: height });
   };
-  // West sidewalk split at alley Z=[-6.1, +0.1]
-  addSidewalkSeg(-7.5, -24, -6.2);
-  addSidewalkSeg(-7.5, 0.2, 32);
-  // East sidewalk split at alley Z=[+8.7, +14.9]
-  addSidewalkSeg(7.5, -24, 8.6);
-  addSidewalkSeg(7.5, 15.0, 32);
+  // West sidewalk split around West cross-alley Z = [-6.0, +0.2]
+  addSidewalkSeg(-7.1, -24, -6.1);
+  addSidewalkSeg(-7.1, 0.3, 32);
+  // East sidewalk split around East cross-alley Z = [+8.5, +14.7]
+  addSidewalkSeg(7.1, -24, 8.4);
+  addSidewalkSeg(7.1, 14.8, 32);
 
-  // 2f. Real Walkable Elevation Platforms + Smooth Ramps (West Alley Overlook & Zone 3 Checkpoint Terrace)
-  const platMat = new THREE.MeshStandardMaterial({
-    map: concreteCol ?? undefined,
-    normalMap: concreteNrm ?? undefined,
-    roughnessMap: concreteArh ?? undefined,
-    normalScale: new THREE.Vector2(0.82, 0.82),
-    color: concreteCol ? 0xbeb19e : 0x6f675b,
-    roughness: concreteArh ? 1.0 : 0.92,
+  // 2f. Raised Walkable Concrete Platforms + Smooth Ramps (West Alley Overlook & East Watchtower Terrace)
+  const concreteMat = new THREE.MeshStandardMaterial({
+    map: curbCol ?? undefined,
+    normalMap: curbNrm ?? undefined,
+    roughnessMap: curbRgh ?? undefined,
+    normalScale: new THREE.Vector2(0.88, 0.88),
+    color: curbCol ? 0xaba090 : 0x6b6358,
+    roughness: curbRgh ? 1.0 : 0.92,
     metalness: 0.05,
   });
   const addWalkablePlatform = (cx: number, cz: number, w: number, d: number, h: number, rampDir: 'z-' | 'z+') => {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), platMat);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concreteMat);
     deck.position.set(cx, h * 0.5, cz);
     deck.castShadow = !isMobile;
     deck.receiveShadow = true;
@@ -709,10 +916,7 @@ export async function buildAbandonedCityLevel(
     const rampLen = 2.8;
     const sign = rampDir === 'z-' ? -1 : 1;
     const slope = Math.atan2(h, rampLen);
-    const rampMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.86, 0.16, Math.hypot(rampLen, h)),
-      platMat,
-    );
+    const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.16, Math.hypot(rampLen, h)), concreteMat);
     rampMesh.position.set(cx, h * 0.5 - 0.05, cz + sign * (d * 0.5 + rampLen * 0.5));
     rampMesh.rotation.x = rampDir === 'z-' ? -slope : slope;
     rampMesh.receiveShadow = true;
@@ -733,27 +937,49 @@ export async function buildAbandonedCityLevel(
       },
     });
   };
-  addWalkablePlatform(-11.4, -3.4, 3.0, 3.2, 0.68, 'z-'); // West alley raised flank terrace
-  addWalkablePlatform(9.6, 17.6, 3.4, 4.0, 0.82, 'z-');  // East Watchtower approach terrace
+  addWalkablePlatform(-11.4, -3.4, 3.0, 3.2, 0.68, 'z-');
+  addWalkablePlatform(9.6, 17.6, 3.4, 4.0, 0.82, 'z-');
 
-  // 2g. Cracked plaster & weathered concrete retaining walls flanking alleys & edges
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: plasterCol ?? concreteCol ?? undefined,
-    normalMap: plasterNrm ?? concreteNrm ?? undefined,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    color: plasterCol ? 0xc4b096 : 0x7a6f5f,
-    roughness: 0.94,
+  // 2g. Eroded Brick, Stone Masonry & Damaged Plaster Walls flanking alleys & ruins
+  const brickWallMat = new THREE.MeshStandardMaterial({
+    map: bricksCol ?? undefined,
+    normalMap: bricksNrm ?? undefined,
+    roughnessMap: bricksRgh ?? undefined,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    color: bricksCol ? 0xa98d77 : 0x6b5040,
+    roughness: bricksRgh ? 1.0 : 0.94,
     metalness: 0.03,
   });
-  const wallDefs: Array<[number, number, number, number, number, number]> = [
-    [-10.4, -20.5, 0.55, 2.2, 5.2, 0.04],
-    [10.4, -19.0, 0.55, 2.5, 5.4, -0.05],
-    [-17.4, -3.0, 0.65, 2.8, 7.6, 0.0], // Closes far end of West alley visually
-    [17.4, 11.8, 0.65, 2.8, 7.6, 0.0],  // Closes far end of East alley visually
-    [-10.2, 13.8, 0.55, 1.9, 4.4, 0.05],
+  const stoneWallMat = new THREE.MeshStandardMaterial({
+    map: stoneCol ?? plasterCol ?? undefined,
+    normalMap: stoneNrm ?? plasterNrm ?? undefined,
+    roughnessMap: stoneArh ?? undefined,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    color: stoneCol ? 0xa59b8b : 0x6d6458,
+    roughness: stoneArh ? 1.0 : 0.94,
+    metalness: 0.03,
+  });
+  const rustyBarricadeMat = new THREE.MeshStandardMaterial({
+    map: barricadeAlb ?? rustCol ?? undefined,
+    normalMap: barricadeNrm ?? rustNrm ?? undefined,
+    roughnessMap: barricadeRgh ?? rustArh ?? undefined,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    color: barricadeAlb ? 0xbdad99 : 0x6e4f3b,
+    roughness: 0.84,
+    metalness: 0.42,
+  });
+
+  // Eroded perimeter walls (real brick & stone masonry — NEVER white!)
+  const wallDefs: Array<[number, number, number, number, number, number, THREE.Material]> = [
+    [-9.6, -18.8, 0.6, 2.3, 5.4, 0.04, brickWallMat],
+    [9.6, -18.2, 0.6, 2.5, 5.6, -0.05, stoneWallMat],
+    [-17.4, -2.9, 0.7, 3.0, 7.8, 0.0, stoneWallMat], // Closes far West alley
+    [17.4, 11.6, 0.7, 3.0, 7.8, 0.0, brickWallMat],  // Closes far East alley
+    [-9.4, 13.8, 0.6, 2.1, 4.8, 0.05, brickWallMat],
+    [9.4, -5.8, 0.55, 1.9, 3.8, -0.06, brickWallMat],
   ];
-  for (const [wx, wz, ww, wh, wd, ry] of wallDefs) {
-    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), wallMat);
+  for (const [wx, wz, ww, wh, wd, ry, mat] of wallDefs) {
+    const wMesh = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wd), mat);
     wMesh.position.set(wx, wh * 0.5, wz);
     wMesh.rotation.y = ry;
     wMesh.castShadow = !isMobile;
@@ -764,7 +990,41 @@ export async function buildAbandonedCityLevel(
     colliders.push(new THREE.Box3().setFromObject(wMesh));
   }
 
-  // 3) Instanced Surface Micro-Detail (ZERO artificial repetition, 1 draw call per group!)
+  // 2h. Real Rusty Corrugated Metal & Eroded Concrete Tactical Cover Plates
+  //     (Using user's Textures_Barricade_30mo.zip -> battlefield/barricade_tex + Concrete012 + Bricks066!)
+  const tacticalBarricades: Array<[number, number, number, number, number, THREE.Material]> = [
+    [-2.6, -14.2, 2.8, 1.08, 0.36, rustyBarricadeMat],
+    [2.6, -14.0, 2.8, 1.08, 0.36, rustyBarricadeMat],
+    [0.0, -3.0, 3.2, 1.12, 0.44, concreteMat],
+    [-9.8, -2.8, 2.5, 1.08, 0.36, rustyBarricadeMat],
+    [-2.4, 6.8, 2.6, 1.08, 0.42, brickWallMat],
+    [6.4, -1.4, 2.7, 1.1, 0.4, rustyBarricadeMat],
+    [9.8, 12.2, 2.5, 1.08, 0.36, rustyBarricadeMat],
+    [-1.2, 14.2, 2.9, 1.08, 0.42, concreteMat],
+    [1.8, 18.8, 2.9, 1.08, 0.42, rustyBarricadeMat],
+  ];
+  for (const [bx, bz, bw, bh, bd, mat] of tacticalBarricades) {
+    const bMesh = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+    bMesh.position.set(bx, bh * 0.5, bz);
+    bMesh.castShadow = !isMobile;
+    bMesh.receiveShadow = true;
+    bMesh.userData.proceduralWorldProp = true;
+    targetGroup.add(bMesh);
+    bMesh.updateMatrixWorld(true);
+    colliders.push(new THREE.Box3().setFromObject(bMesh));
+
+    // Top weathered concrete/steel lip cap for authentic AAA silhouette
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(bw + 0.08, 0.08, bd + 0.08),
+      mat === rustyBarricadeMat ? rustyBarricadeMat : concreteMat,
+    );
+    cap.position.set(bx, bh - 0.02, bz);
+    cap.receiveShadow = true;
+    cap.userData.proceduralWorldProp = true;
+    targetGroup.add(cap);
+  }
+
+  // 3) Instanced Surface Micro-Detail (1 draw call each — blazing fast on Android!)
   const dummy = new THREE.Object3D();
   let seed = 8713;
   const rand = () => {
@@ -774,17 +1034,17 @@ export async function buildAbandonedCityLevel(
   let instancedObjects = 0;
 
   // 3a. Faded cracked yellow road markings (14 instances)
-  const stripeGeo = new THREE.PlaneGeometry(0.26, 2.15);
+  const stripeGeo = new THREE.PlaneGeometry(0.24, 2.2);
   stripeGeo.rotateX(-Math.PI / 2);
   const stripeInst = new THREE.InstancedMesh(
     stripeGeo,
-    new THREE.MeshBasicMaterial({ color: 0xb99a52, transparent: true, opacity: 0.58, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xaf9046, transparent: true, opacity: 0.52, depthWrite: false }),
     14,
   );
   for (let i = 0; i < 14; i++) {
-    dummy.position.set((rand() - 0.5) * 0.08, 0.012, -23 + i * 4.2);
-    dummy.rotation.set(0, (rand() - 0.5) * 0.05, 0);
-    dummy.scale.set(1, 1, 0.8 + rand() * 0.35);
+    dummy.position.set((rand() - 0.5) * 0.06, 0.014, -22 + i * 4.1);
+    dummy.rotation.set(0, (rand() - 0.5) * 0.04, 0);
+    dummy.scale.set(1, 1, 0.78 + rand() * 0.35);
     dummy.updateMatrix();
     stripeInst.setMatrixAt(i, dummy.matrix);
   }
@@ -794,27 +1054,22 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(stripeInst);
   instancedObjects += 14;
 
-  // 3b. Uneven broken sidewalk curb blocks (skipping alley openings!)
+  // 3b. Uneven broken concrete sidewalk curbs lining BOTH raised sidewalks (skipping alley openings!)
   const curbPositions: Array<{ x: number; z: number }> = [];
-  for (let i = 0; i < 22; i++) {
-    const z = -23 + i * 2.55;
-    if (z < -6.3 || z > 0.3) curbPositions.push({ x: -5.6, z });
-    if (z < 8.5 || z > 15.1) curbPositions.push({ x: 5.6, z });
+  for (let i = 0; i < 23; i++) {
+    const z = -23 + i * 2.45;
+    if (z < -6.2 || z > 0.4) curbPositions.push({ x: -5.2, z });
+    if (z < 8.3 || z > 14.9) curbPositions.push({ x: 5.2, z });
   }
   const curbInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.32, 0.14, 2.1),
-    new THREE.MeshStandardMaterial({
-      map: concreteCol ?? undefined,
-      normalMap: concreteNrm ?? undefined,
-      color: concreteCol ? 0xb4ab9b : 0x6f685d,
-      roughness: 0.94,
-    }),
+    new THREE.BoxGeometry(0.32, 0.22, 2.05),
+    concreteMat,
     curbPositions.length,
   );
   curbPositions.forEach((cp, i) => {
-    dummy.position.set(cp.x + (rand() - 0.5) * 0.08, 0.04 + (rand() - 0.5) * 0.025, cp.z);
-    dummy.rotation.set((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.09, (rand() - 0.5) * 0.06);
-    dummy.scale.set(1, 0.85 + rand() * 0.35, 0.85 + rand() * 0.25);
+    dummy.position.set(cp.x + (rand() - 0.5) * 0.06, 0.09 + (rand() - 0.5) * 0.02, cp.z);
+    dummy.rotation.set((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.05);
+    dummy.scale.set(1, 0.88 + rand() * 0.26, 0.86 + rand() * 0.24);
     dummy.updateMatrix();
     curbInst.setMatrixAt(i, dummy.matrix);
   });
@@ -825,14 +1080,14 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(curbInst);
   instancedObjects += curbPositions.length;
 
-  // 3c. Mixed sand/dirt drift patches over cracked asphalt (20 instances, polygonOffset)
-  const patchGeo = new THREE.CircleGeometry(1.4, 12);
+  // 3c. Mixed earth/sand drift patches over cracked asphalt (22 instances)
+  const patchGeo = new THREE.CircleGeometry(1.45, 12);
   patchGeo.rotateX(-Math.PI / 2);
   const patchInst = new THREE.InstancedMesh(
     patchGeo,
     new THREE.MeshStandardMaterial({
-      map: dirtCol ?? undefined,
-      color: 0xb99d76,
+      map: earthCol ?? undefined,
+      color: 0xa48966,
       roughness: 0.98,
       transparent: true,
       opacity: 0.72,
@@ -840,13 +1095,13 @@ export async function buildAbandonedCityLevel(
       polygonOffset: true,
       polygonOffsetFactor: -3,
     }),
-    20,
+    22,
   );
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 22; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (2.5 + rand() * 3.2), 0.015, -18 + i * 2.25 + (rand() - 0.5) * 1.1);
+    dummy.position.set(side * (2.1 + rand() * 3.0), 0.016, -19 + i * 2.15 + (rand() - 0.5) * 1.1);
     dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.set(0.8 + rand() * 1.4, 1, 0.7 + rand() * 1.5);
+    dummy.scale.set(0.8 + rand() * 1.5, 1, 0.7 + rand() * 1.5);
     dummy.updateMatrix();
     patchInst.setMatrixAt(i, dummy.matrix);
   }
@@ -854,16 +1109,16 @@ export async function buildAbandonedCityLevel(
   patchInst.computeBoundingSphere();
   patchInst.userData.proceduralWorldProp = true;
   targetGroup.add(patchInst);
-  instancedObjects += 20;
+  instancedObjects += 22;
 
-  // 3d. Concrete destruction rubble chunks (78 desktop / 46 mobile)
-  const rubCount = isMobile ? 46 : 78;
+  // 3d. Concrete destruction rubble chunks (86 desktop / 52 mobile)
+  const rubCount = isMobile ? 52 : 86;
   const rubInst = new THREE.InstancedMesh(
     new THREE.DodecahedronGeometry(0.24, 0),
     new THREE.MeshStandardMaterial({
       map: rubbleCol ?? undefined,
       normalMap: rubbleNrm ?? undefined,
-      color: rubbleCol ? 0xc0b29b : 0x7a6c5a,
+      color: rubbleCol ? 0xb5a48b : 0x6f614f,
       roughness: 0.96,
       metalness: 0.03,
     }),
@@ -871,7 +1126,7 @@ export async function buildAbandonedCityLevel(
   );
   for (let i = 0; i < rubCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (4.1 + rand() * 6.8), 0.06 + rand() * 0.06, -22 + rand() * 48);
+    dummy.position.set(side * (3.6 + rand() * 7.2), 0.07 + rand() * 0.08, -22 + rand() * 48);
     dummy.rotation.set(rand() * 1.2, rand() * Math.PI * 2, rand() * 1.2);
     const sx = 0.55 + rand() * 1.45;
     dummy.scale.set(sx, 0.35 + rand() * 0.65, sx * (0.65 + rand() * 0.55));
@@ -885,13 +1140,39 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(rubInst);
   instancedObjects += rubCount;
 
-  // 3e. Overgrown dry grass/weed tufts along curb & alley cracks
-  const grassCount = isMobile ? 34 : 56;
+  // 3e. Loose fallen dark bricks scattered near eroded walls & ruins!
+  const brickCount = isMobile ? 36 : 64;
+  const brickInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.26, 0.12, 0.16),
+    new THREE.MeshStandardMaterial({
+      map: bricksDarkCol ?? bricksCol ?? undefined,
+      normalMap: bricksDarkNrm ?? bricksNrm ?? undefined,
+      color: 0xa6836a,
+      roughness: 0.95,
+    }),
+    brickCount,
+  );
+  for (let i = 0; i < brickCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    dummy.position.set(side * (4.4 + rand() * 5.2), 0.06, -20 + rand() * 44);
+    dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
+    dummy.scale.set(0.85 + rand() * 0.5, 0.8 + rand() * 0.5, 0.85 + rand() * 0.5);
+    dummy.updateMatrix();
+    brickInst.setMatrixAt(i, dummy.matrix);
+  }
+  brickInst.instanceMatrix.needsUpdate = true;
+  brickInst.computeBoundingSphere();
+  brickInst.userData.proceduralWorldProp = true;
+  targetGroup.add(brickInst);
+  instancedObjects += brickCount;
+
+  // 3f. Overgrown dry grass/weed tufts along curb & sidewalk cracks
+  const grassCount = isMobile ? 36 : 60;
   const tuftInst = new THREE.InstancedMesh(
     new THREE.ConeGeometry(0.22, 0.42, 4),
     new THREE.MeshStandardMaterial({
       map: grassCol ?? undefined,
-      color: 0x7e7a4c,
+      color: 0x747044,
       roughness: 0.96,
       metalness: 0.0,
     }),
@@ -899,7 +1180,7 @@ export async function buildAbandonedCityLevel(
   );
   for (let i = 0; i < grassCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    dummy.position.set(side * (5.8 + rand() * 5.2), 0.2, -22 + rand() * 46);
+    dummy.position.set(side * (5.3 + rand() * 5.6), 0.22, -22 + rand() * 46);
     dummy.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI * 2, (rand() - 0.5) * 0.22);
     const sc = 0.65 + rand() * 0.85;
     dummy.scale.set(sc, sc * (0.7 + rand() * 0.9), sc);
@@ -912,7 +1193,7 @@ export async function buildAbandonedCityLevel(
   targetGroup.add(tuftInst);
   instancedObjects += grassCount;
 
-  // 4) STAGE 1: Load Priority Foreground GLB Prototypes in Parallel with HONEST failure tracking
+  // 4) STAGE 1: Load ALL Priority Real GLBs in Parallel with HONEST failure tracking
   const uniquePriorityUrls = Array.from(new Set(PRIORITY_PLACEMENTS.map((p) => p.url)));
   const prioResults = await Promise.allSettled(uniquePriorityUrls.map((u) => deps.loadGlbPrototype(u)));
   prioResults.forEach((res, idx) => {
@@ -922,19 +1203,18 @@ export async function buildAbandonedCityLevel(
     } else {
       const reason = res.reason instanceof Error ? res.reason.message : String(res.reason);
       failed.push({ url, reason });
-      console.error(`[AbandonedCity] Failed to load asset: ${url} -> ${reason}`);
+      console.error(`[AbandonedCity] FAILED asset: ${url} -> ${reason}`);
     }
   });
 
-  const skinTex = { rust: rustCol, crate: crateTex };
   for (const def of PRIORITY_PLACEMENTS) {
     const proto = deps.glbCache.get(def.url);
     if (!proto) continue;
-    lodGroups += placeNormalizedModel(proto, def, targetGroup, colliders, isMobile, skinTex);
+    lodGroups += placeNormalizedModel(proto, def, targetGroup, colliders, isMobile);
     priorityModels++;
   }
 
-  // 5) Real Ruin-1.obj + Ruin-web.mtl (right side Zone 1 landmark!)
+  // 5) Real Ruin-1.obj + Ruin-web.mtl (with ALL 6 real JPG war ruin textures!)
   const ruinUrl = '/models/worlds/battlefield/ruin/Ruin-1.obj';
   try {
     const mtlLoader = new MTLLoader();
@@ -943,8 +1223,8 @@ export async function buildAbandonedCityLevel(
     materials.preload();
     const objLoader = new OBJLoader();
     objLoader.setMaterials(materials);
-    const ruinObj = await objLoader.loadAsync(ruinUrl);
-    ruinObj.traverse((o) => {
+    const ruinProto = await objLoader.loadAsync(ruinUrl);
+    ruinProto.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.castShadow = !isMobile;
@@ -952,71 +1232,39 @@ export async function buildAbandonedCityLevel(
         m.frustumCulled = true;
       }
     });
-    const rBox = new THREE.Box3().setFromObject(ruinObj);
+    const rBox = new THREE.Box3().setFromObject(ruinProto);
     const rCtr = new THREE.Vector3();
     rBox.getCenter(rCtr);
-    const scale = 8.6 / Math.max(0.01, rBox.max.y - rBox.min.y);
-    ruinObj.scale.setScalar(scale);
+    const rH = Math.max(0.01, rBox.max.y - rBox.min.y);
 
-    const pivot = new THREE.Group();
-    pivot.position.set(14.6, 0, -10.5);
-    pivot.rotation.y = -Math.PI * 0.48;
-    ruinObj.position.set(-rCtr.x * scale, -rBox.min.y * scale, -rCtr.z * scale);
-    pivot.add(ruinObj);
-    pivot.userData.proceduralWorldProp = true;
-    targetGroup.add(pivot);
-    pivot.updateMatrixWorld(true);
-    colliders.push(new THREE.Box3().setFromObject(pivot));
-    priorityModels++;
+    // Place TWO real ruined landmarks: Zone 1 right foreground & Zone 1 rear-left flank!
+    const ruinPlacements: Array<[number, number, number, number]> = [
+      [12.6, -11.4, -Math.PI * 0.48, 8.8],
+      [-13.0, -20.5, Math.PI * 0.52, 8.2],
+    ];
+    for (const [rx, rz, rrot, rh] of ruinPlacements) {
+      const inst = ruinProto.clone(true);
+      const scale = rh / rH;
+      inst.scale.setScalar(scale);
+      const pivot = new THREE.Group();
+      pivot.position.set(rx, 0, rz);
+      pivot.rotation.y = rrot;
+      inst.position.set(-rCtr.x * scale, -rBox.min.y * scale, -rCtr.z * scale);
+      pivot.add(inst);
+      pivot.userData.proceduralWorldProp = true;
+      targetGroup.add(pivot);
+      pivot.updateMatrixWorld(true);
+      colliders.push(new THREE.Box3().setFromObject(pivot));
+      priorityModels++;
+    }
     loaded.push(ruinUrl);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     failed.push({ url: ruinUrl, reason });
-    console.error(`[AbandonedCity] Failed to load OBJ: ${ruinUrl} -> ${reason}`);
+    console.error(`[AbandonedCity] FAILED OBJ: ${ruinUrl} -> ${reason}`);
   }
 
-  // 6) Real building-a.fbx (left Zone 3 flank structure!)
-  const fbxUrl = '/models/worlds/battlefield/building-a.fbx';
-  try {
-    const fbxLoader = new FBXLoader();
-    const fbx = await fbxLoader.loadAsync(fbxUrl);
-    fbx.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.material = new THREE.MeshStandardMaterial({
-        map: concreteCol ?? undefined,
-        normalMap: concreteNrm ?? undefined,
-        color: concreteCol ? 0xc2b6a3 : 0x70675b,
-        roughness: 0.92,
-        metalness: 0.04,
-      });
-      m.castShadow = !isMobile;
-      m.receiveShadow = true;
-    });
-    const fBox = new THREE.Box3().setFromObject(fbx);
-    const fCtr = new THREE.Vector3();
-    fBox.getCenter(fCtr);
-    const scale = 7.8 / Math.max(0.01, fBox.max.y - fBox.min.y);
-    fbx.scale.setScalar(scale);
-
-    const pivot = new THREE.Group();
-    pivot.position.set(-16.0, 0, 22.8);
-    pivot.rotation.y = Math.PI * 0.45;
-    fbx.position.set(-fCtr.x * scale, -fBox.min.y * scale, -fCtr.z * scale);
-    pivot.add(fbx);
-    pivot.userData.proceduralWorldProp = true;
-    targetGroup.add(pivot);
-    pivot.updateMatrixWorld(true);
-    colliders.push(new THREE.Box3().setFromObject(pivot));
-    priorityModels++;
-    loaded.push(fbxUrl);
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    failed.push({ url: fbxUrl, reason });
-    console.error(`[AbandonedCity] Failed to load FBX: ${fbxUrl} -> ${reason}`);
-  }
-
-  // 7) Subtle airborne desert-city dust motes (1 draw call!)
+  // 6) Subtle airborne desert-city dust motes (1 draw call!)
   const dustCount = isMobile ? 85 : 145;
   const dPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
@@ -1029,10 +1277,10 @@ export async function buildAbandonedCityLevel(
   const dustPts = new THREE.Points(
     dustGeo,
     new THREE.PointsMaterial({
-      color: 0xe6cfa8,
+      color: 0xe3cba2,
       size: 0.17,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.34,
       depthWrite: false,
     }),
   );
@@ -1040,7 +1288,7 @@ export async function buildAbandonedCityLevel(
   dustPts.userData.isBattlefieldDust = true;
   targetGroup.add(dustPts);
 
-  // 8) STAGE 2: Stream distant mountains, ivy/weeds & far silhouette towers WITHOUT blocking play entry!
+  // 7) STAGE 2: Stream far real damaged apartments, trees, cliffs & mountains WITHOUT blocking entry!
   const sessionToken = targetGroup.uuid;
   targetGroup.userData.abandonedCityToken = sessionToken;
   const uniqueDeferredUrls = Array.from(new Set(DEFERRED_PLACEMENTS.map((p) => p.url)));
@@ -1050,19 +1298,19 @@ export async function buildAbandonedCityLevel(
       const url = uniqueDeferredUrls[idx];
       if (res.status === 'rejected') {
         const reason = res.reason instanceof Error ? res.reason.message : String(res.reason);
-        console.error(`[AbandonedCity] Deferred asset failed: ${url} -> ${reason}`);
+        console.error(`[AbandonedCity] Deferred asset FAILED: ${url} -> ${reason}`);
       }
     });
     for (const def of DEFERRED_PLACEMENTS) {
       const proto = deps.glbCache.get(def.url);
       if (!proto) continue;
-      placeNormalizedModel(proto, def, targetGroup, colliders, isMobile, skinTex);
+      placeNormalizedModel(proto, def, targetGroup, colliders, isMobile);
       deferredModels++;
     }
   });
 
   if (failed.length > 0) {
-    console.warn(`[AbandonedCity] Built with ${loaded.length} loaded, ${failed.length} failed.`);
+    console.warn(`[AbandonedCity] Loaded ${loaded.length}, FAILED ${failed.length}:`, failed);
   }
 
   return {
@@ -1071,6 +1319,7 @@ export async function buildAbandonedCityLevel(
     coverHints: ABANDONED_CITY_COVER_HINTS,
     barrels: ABANDONED_CITY_BARRELS,
     enemies: ABANDONED_CITY_ENEMIES,
+    barrelPrototype: deps.glbCache.get(`${AC_BASE}/props/explosive-barrel-v1-lod0.glb`) ?? null,
     loadReport: { loaded, failed },
     stats: {
       priorityModels,
